@@ -15,7 +15,6 @@ v2 是带 `manifest.json` 的 ZIP。导出先写入应用 cache 临时目录，�
 - `gatta-core.user-model`：profile/evidence 文件树，标记为个人敏感数据但不含密钥；不导出整段对话。文件树恢复带快照。
 - `gatta-core.permissions`：只处理明确的 PermissionBroker grant 键和 audit 键；未知 SharedPreferences 键永不导出。恢复前保存允许键的快照，可 rollback。
 - `skills.user`：只导出用户 skill 子目录和结构化文本文件，明确排除 `self-improving-agent`、`skill-creator`、`skill-installer`、cache、scripts、evals、日志及执行产物。恢复只替换用户 skill 子目录，不删除 builtin。
-- `gatta.gifts`：只导出 `proactive_enabled`、`quiet_hours_enabled`、`target_conversation_id`、`roll_history`，按 key snapshot 恢复并可 rollback。
 - `appearance.background`：使用真实的 `filesDir/background` 目录，作为独立文件 section。背景设置键仍由现有 legacy Gatta 设置负责，避免重复写 SettingsDataStore；背景文件恢复带快照。
 
 ## 仅 omission / 不假装覆盖
@@ -55,6 +54,5 @@ API key、Authorization、Root token、验证码/OTP、剪贴板、日志、缓�
 - 首页明确显示实际包含范围与永不包含的敏感数据，不再声称备份文件包含 API Key；
 - 默认导出文件名改为 `Gatta-Core-backup-YYYYMMDD-HHmm.zip`；
 - 选择导入文件后先运行完整预检，再显示 legacy/v2 类型与 restore、skip、relogin、conflict、incompatible 数量；
-- 确认框逐项显示对话与角色、扩展、用户模型、权限、用户 Skills、Gatta Gifts、背景图片、MCP 和 Provider 的处理状态；
 - 出现冲突或不兼容时禁用确认按钮；恢复完成后明确提醒对已省略凭据的服务重新登录；
 - 英文、简体中文和繁体中文资源已同步。

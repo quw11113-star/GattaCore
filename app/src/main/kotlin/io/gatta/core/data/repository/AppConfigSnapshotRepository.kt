@@ -144,8 +144,6 @@ internal object AppConfigSnapshotRepository {
         "gatta_prefs",
         "gatta_agent_preferences",
         "gatta_enhancement_ui_history",
-        "gatta_pet",
-        "gatta_gifts",
         "gatta_mcp_secrets",
         "gatta_speech_secrets",
         "gatta_web_tools_secrets",
@@ -157,8 +155,6 @@ internal object AppConfigSnapshotRepository {
         "instrument_surface_prefs",
         "gatta_core_onboarding_prefs",
         "skill_scope",
-        "truck_coach",
-        "truck_sim_prefs",
     )
 
     val DATASTORE_FILES: List<String> = listOf(
@@ -182,8 +178,6 @@ internal object AppConfigSnapshotRepository {
         "dot_matrix_studio_v2.json",
         "hook-scripts.json",
         "probe-rules.json",
-        "self-drive.json",
-        "emotion-state.json",
     )
 
     // ---------------------------------------------------------------- prefs

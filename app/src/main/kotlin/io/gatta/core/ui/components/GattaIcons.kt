@@ -41,8 +41,6 @@ internal object GattaIcons {
     val subagents = R.drawable.ic_subagents
     val palette = R.drawable.ic_palette
     val photo = R.drawable.ic_photo
-    val gift = R.drawable.ic_gift
-    val war = R.drawable.ic_war
     val mic = R.drawable.ic_mic
     val backup = R.drawable.ic_backup
     val server = R.drawable.ic_server

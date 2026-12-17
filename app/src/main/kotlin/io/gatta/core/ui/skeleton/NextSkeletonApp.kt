@@ -56,7 +56,6 @@ import io.gatta.core.agent.subagent.SubagentTaskRecord
 import io.gatta.core.agent.subagent.SubagentTaskRuntime
 import io.gatta.core.ui.AppearanceSettingsScreen
 import io.gatta.core.ui.BackgroundImageSettingsScreen
-import io.gatta.core.ui.GattaGiftsScreen
 import io.gatta.core.ui.MainActivityLaunchRequests
 import io.gatta.core.ui.MainConversationFlowSettingsScreen
 import io.gatta.core.ui.ReadingSettingsScreen
@@ -101,7 +100,6 @@ import io.gatta.core.ui.screens.characters.CharacterEditorScreen
 import io.gatta.core.ui.screens.characters.CharacterLibraryScreen
 import io.gatta.core.ui.screens.characters.CharacterMemoryScreen
 import io.gatta.core.ui.screens.characters.CharacterPersonaScreen
-import io.gatta.core.ui.screens.emotion.EmotionScreen
 import io.gatta.core.ui.screens.enhance.SystemEnhanceScreen
 import io.gatta.core.ui.screens.extensions.ExtensionsScreen
 import io.gatta.core.ui.screens.framework.FrameworkManagerScreen
@@ -116,7 +114,6 @@ import io.gatta.core.ui.screens.pc.PcControlSettingsScreen
 import io.gatta.core.ui.screens.permissions.PermissionHealthScreen
 import io.gatta.core.ui.screens.permissions.PrivilegeHubScreen
 import io.gatta.core.ui.screens.preset.PromptPresetScreen
-import io.gatta.core.ui.screens.selfdrive.SelfDriveScreen
 import io.gatta.core.ui.screens.settings.ImageGenerationScreen
 import io.gatta.core.ui.screens.skills.AgentSkillsScreen
 import io.gatta.core.ui.screens.subagent.SubagentSettingsScreen
@@ -128,9 +125,6 @@ import io.gatta.core.ui.screens.terminal.SharedFoldersScreen
 import io.gatta.core.ui.screens.terminal.TerminalEntryScreen
 import io.gatta.core.ui.screens.terminal.WorkspaceScreen
 import io.gatta.core.ui.screens.tools.AgentToolsScreen
-import io.gatta.core.ui.screens.trucksim.TruckSimScreen
-import io.gatta.core.ui.screens.war.WarGameScreen
-import io.gatta.core.ui.screens.war.WarRecordsScreen
 import io.gatta.core.ui.voice.SpeechOssScreen
 import io.gatta.core.ui.voice.SpeechRecognitionScreen
 import io.gatta.core.ui.voice.SpeechSettingsScreen
@@ -238,15 +232,14 @@ internal fun NextSkeletonApp(
         is AppRoute.McpServerDetail, AppRoute.Extensions, AppRoute.CapabilityHub,
         AppRoute.SystemEnhance, AppRoute.Permissions -> SkeletonSection.ABILITY
         AppRoute.Characters, is AppRoute.CharacterDetail, is AppRoute.CharacterEditor,
-        AppRoute.PromptPreset, AppRoute.CharacterPersona, is AppRoute.CharacterMemory, AppRoute.Memory,
-        AppRoute.GattaGifts, AppRoute.WarGame, AppRoute.WarRecords -> SkeletonSection.MEMORY
+        AppRoute.PromptPreset, AppRoute.CharacterPersona, is AppRoute.CharacterMemory, AppRoute.Memory -> SkeletonSection.MEMORY
         AppRoute.Settings, AppRoute.AppearanceSettings, AppRoute.ReadingSettings, AppRoute.MainConversationFlowSettings,
         AppRoute.BackgroundImageSettings, AppRoute.ImageGenerationSettings,
         AppRoute.SpeechSettings, AppRoute.SpeechRecognition,
         AppRoute.SpeechSynthesis, AppRoute.SpeechOss, AppRoute.ModelProviders,
-        is AppRoute.ModelProviderDetail, is AppRoute.ModelProviderNew, AppRoute.Emotion, AppRoute.EigenFlux, is AppRoute.EigenFluxMessages,
-        AppRoute.TruckSim, AppRoute.PcControlSettings, AppRoute.FrameworkManager, AppRoute.PrivilegeHub, AppRoute.DataBackup,
-        AppRoute.SelfDrive, AppRoute.HookScripts, AppRoute.CommunityCatalog,
+        is AppRoute.ModelProviderDetail, is AppRoute.ModelProviderNew, AppRoute.EigenFlux, is AppRoute.EigenFluxMessages,
+        AppRoute.PcControlSettings, AppRoute.FrameworkManager, AppRoute.PrivilegeHub, AppRoute.DataBackup,
+        AppRoute.HookScripts, AppRoute.CommunityCatalog,
         is AppRoute.CommunityCatalogProvider -> SkeletonSection.ME
         else -> SkeletonSection.CHAT
     }
@@ -473,9 +466,6 @@ internal fun NextSkeletonApp(
                                     },
                                 )
                             }
-                            AppRoute.GattaGifts -> GattaGiftsScreen(onBack = { navigator.pop() })
-                            AppRoute.WarGame -> WarGameScreen(onBack = { navigator.pop() })
-                            AppRoute.WarRecords -> WarRecordsScreen(onBack = { navigator.pop() })
                             AppRoute.Tools -> AgentToolsScreen(
                                 state = toolsState,
                                 onAction = { action ->
@@ -567,8 +557,6 @@ internal fun NextSkeletonApp(
                                 newType = currentRoute.providerType,
                                 onBack = { navigator.pop() },
                             )
-                            AppRoute.Emotion -> EmotionScreen(onBack = { navigator.pop() })
-                            AppRoute.TruckSim -> TruckSimScreen(onBack = { navigator.pop() })
                             AppRoute.FrameworkManager -> FrameworkManagerScreen(onBack = { navigator.pop() })
                             AppRoute.PrivilegeHub -> PrivilegeHubScreen(
                                 onBack = { navigator.pop() },
@@ -577,7 +565,6 @@ internal fun NextSkeletonApp(
                                     navigator.popToHome()
                                 },
                             )
-                            AppRoute.SelfDrive -> SelfDriveScreen(onBack = { navigator.pop() })
                             AppRoute.HookScripts -> HookScriptsScreen(onBack = { navigator.pop() })
                             AppRoute.DataBackup -> DataBackupScreen(
                                 context = context,

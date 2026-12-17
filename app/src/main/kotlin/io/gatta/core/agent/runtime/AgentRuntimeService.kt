@@ -490,9 +490,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         run: RuntimeRunRegistry.Run,
         event: AgentEvent,
     ) {
-        // 顺手喂给桌宠：它要知道我现在在思考、在读、还是在敲命令。
         // 这是旁路，失败了也不能影响主流程。
-        runCatching { io.gatta.core.pet.PetActivityRuntime.onEvent(event) }
         if (event is AgentEvent.GuiControlChanged) {
             run.guiStatus = event.status
             if (event.status == GuiControlStatus.Acquired) lastGuiOwnerRunId = run.runId

@@ -82,20 +82,10 @@ class GattaApp : Application(), XposedServiceHelper.OnServiceListener {
         KnowledgeRepository.init(this)
         ProviderRepository.init(this)
         McpServerRepository.init(this)
-        io.gatta.core.gift.GattaGifts.schedule(this)
         // 探针规则在启动时装进运行时：否则重启后要先进一次框架管理页才生效。
         io.gatta.core.probe.ProbeStore.install(this)
-        // 自省总开关同样要在启动时读：关着就是关着，不能因为没打开过页面就默认开着。
-        io.gatta.core.selfdrive.SelfDriveStore.install(this)
         // hook 脚本同理：启动时装进运行时，否则要先进一次页面才生效。
         io.gatta.core.hook.HookScriptRuntime.install(this)
-        // 情绪状态同样要在启动时读：它跨会话累积，不能因为没打开过页面就归零。
-        io.gatta.core.emotion.EmotionRuntime.install(this)
-        // 桌宠开着就跟着进程起来。没有悬浮窗权限时服务会自己退出，不会崩。
-        io.gatta.core.pet.PetActivityRuntime.install(this)
-        if (io.gatta.core.pet.PetPrefs.isEnabled(this)) {
-            applicationScope.launch { runCatching { io.gatta.core.pet.PetOverlayService.start(this@GattaApp) } }
-        }
         XposedServiceHelper.registerListener(this)
         applicationScope.launch {
             try {

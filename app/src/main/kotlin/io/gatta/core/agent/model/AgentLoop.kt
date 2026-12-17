@@ -122,39 +122,6 @@ internal class AgentLoop(
         onTranscript(cachedTranscriptItems.toList())
     }
 
-    /**
-     * 观察最近一条用户输入，喂给情绪层。
-     *
-     * 只取文本，不碰工具结果——工具结果的 role 是 tool，不是 user。
-     * 任何异常都吞掉：情绪是旁路，不能因为读不懂一句话就打断对话。
-     */
-    private fun observeLatestUserMessage() {
-        if (!io.gatta.core.emotion.EmotionRuntime.isEnabled()) return
-        val text = runCatching {
-            for (index in messages.length() - 1 downTo systemCount) {
-                val message = messages.optJSONObject(index) ?: continue
-                if (message.optString("role") != "user") continue
-                if (message.optBoolean("_gatta_observation")) continue
-                val content = message.opt("content")
-                if (content is String) return@runCatching content
-                if (content is org.json.JSONArray) {
-                    return@runCatching buildString {
-                        for (part in 0 until content.length()) {
-                            val item = content.optJSONObject(part) ?: continue
-                            if (item.optString("type") in setOf("text", "input_text")) {
-                                append(item.optString("text"))
-                            }
-                        }
-                    }
-                }
-                return@runCatching ""
-            }
-            ""
-        }.getOrDefault("")
-        if (text.isBlank()) return
-        runCatching { io.gatta.core.emotion.EmotionProjection.observeUserMessage(text) }
-    }
-
     fun compactOnly(): Result {
         context.compact(force = true)
         return Result("", "", emptySet())
@@ -188,7 +155,6 @@ internal class AgentLoop(
 
         // 一次 run 对应一次用户输入：在这里观察称呼，只观察一次。
         // 放在循环外，工具调用的后续轮次不会重复计入。
-        observeLatestUserMessage()
 
         while (true) {
             runController.throwIfCancelled()
@@ -226,11 +192,8 @@ internal class AgentLoop(
             // 纠正提示只挂在本次请求上：必须复制数组，不能往 messages 本身追加，否则会污染持久历史。
             // 溢出补救会改写 messages，所以请求体要能按当时的 messages 重新生成。
             fun buildRequestMessages(): JSONArray {
-                val projectedMessages = io.gatta.core.emotion.EmotionProjection.project(
-                    AssistantScreenContextProjection.project(
-                        roleplayContext?.projectMessages(messages) ?: messages,
-                    ),
-                    enabled = roleplayContext != null,
+                val projectedMessages = AssistantScreenContextProjection.project(
+                    roleplayContext?.projectMessages(messages) ?: messages,
                 )
                 // Prompt Cache 保护：动态运行期提示不改写顶层 system prompt，而是附着在尾部工具回执上，
                 // 避免每轮/每 4 批击穿四大 Provider 的前缀缓存；仅无工具回执的格式自愈才走 system 提示。
@@ -264,7 +227,7 @@ internal class AgentLoop(
                     }
                 } ?: baseProjected.let { raw ->
                     if (!config.limitedTools) return@let raw
-                    // 最后一道闸：角色设定、情绪投影、屏幕摘要都可能带 system，
+                    // 最后一道闸：角色设定、屏幕摘要都可能带 system，
                     // 小模型模式下一律剥掉，只留 user 和 assistant。
                     val kept = JSONArray()
                     var stripped = 0

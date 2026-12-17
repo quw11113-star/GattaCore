@@ -10,7 +10,6 @@
 - Gatta Core extensions：`files/gatta-core/extensions/`。
 - Gatta Core User Model：`files/gatta-core/user-model/`，只允许 `profile.json`、`evidence.jsonl`、`checkpoint`。
 - PermissionBroker：SharedPreferences `gatta_core_permissions`，仅允许 `grant:*` 与六个 `audit:last_*` 键。
-- Gatta Gifts：SharedPreferences `gatta_gifts`，仅允许 `proactive_enabled`、`quiet_hours_enabled`、`target_conversation_id`、`roll_history`。
 - 用户 Skills：`files/skills/<id>/`；内置 ID `self-improving-agent`、`skill-creator`、`skill-installer` 不进入用户技能备份。
 - 背景图文件：`files/background/`；启停、文件名和 scrim 由 `gatta_settings` / legacy 设置保存。
 
@@ -28,7 +27,6 @@
 - `gatta-core.user-model`
 - `gatta-core.permissions`（显式 key allowlist）
 - `skills.user`
-- `gatta.gifts`（显式 key allowlist）
 - `appearance.background`
 
 这些 section 使用文件树快照或 key 级 SharedPreferences 快照进行 rollback。

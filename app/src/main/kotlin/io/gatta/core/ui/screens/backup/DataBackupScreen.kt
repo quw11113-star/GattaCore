@@ -252,7 +252,6 @@ internal fun DataBackupScreen(
                         "gatta-core.user-model" -> stringResource(R.string.data_backup_section_user_model)
                         "gatta-core.permissions" -> stringResource(R.string.data_backup_section_permissions)
                         "skills.user" -> stringResource(R.string.data_backup_section_skills)
-                        "gatta.gifts" -> stringResource(R.string.data_backup_section_gifts)
                         "appearance.background" -> stringResource(R.string.data_backup_section_background)
                         "gatta-core.mcp" -> stringResource(R.string.data_backup_section_mcp)
                         "gatta-core.provider-config" -> stringResource(R.string.data_backup_section_providers)

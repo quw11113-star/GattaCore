@@ -97,18 +97,6 @@ sealed interface AppRoute : NavKey {
     @Serializable
     data object BackgroundImageSettings : AppRoute
 
-    /** 🎁 Gatta 希望送给你的功能 */
-    @Serializable
-    data object GattaGifts : AppRoute
-
-    /** 战场：与 Gatta 的对局。 */
-    @Serializable
-    data object WarGame : AppRoute
-
-    /** 对局记录管理。 */
-    @Serializable
-    data object WarRecords : AppRoute
-
     /** 生图模型独立配置：地址、密钥、模型与默认尺寸。 */
     @Serializable
     data object ImageGenerationSettings : AppRoute
@@ -167,10 +155,6 @@ sealed interface AppRoute : NavKey {
     @Serializable
     data object PrivilegeHub : AppRoute
 
-    /** 自省：免单时段内的自我唤醒、自我任务。 */
-    @Serializable
-    data object SelfDrive : AppRoute
-
     /** hook 脚本：只作用于 Gatta 自己组件的声明式参数改写。 */
     @Serializable
     data object HookScripts : AppRoute
@@ -178,14 +162,6 @@ sealed interface AppRoute : NavKey {
     /** 能力中心：按用途聚合入口，不替代任何原有路由。 */
     @Serializable
     data object CapabilityHub : AppRoute
-
-    /** 情绪：底色 / 当下 / 心事三层，可看穿也可自己调节。 */
-    @Serializable
-    data object Emotion : AppRoute
-
-    /** 欧卡副驾驶：直连 PC 上 ETS2 的 TruckTel 遥测。 */
-    @Serializable
-    data object TruckSim : AppRoute
 
 
     @Serializable

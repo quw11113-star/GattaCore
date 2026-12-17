@@ -68,13 +68,6 @@ internal fun CapabilityHubScreen(
                     startAction = { GattaPreferenceIcon(GattaIcons.server, tint = preferenceIconTint()) },
                     onClick = { onNavigate(AppRoute.LinuxEnvironment) },
                 )
-                GattaPreferenceDivider()
-                GattaArrowPreference(
-                    title = stringResource(R.string.route_trucksim),
-                    summary = stringResource(R.string.hub_trucksim_summary),
-                    startAction = { GattaPreferenceIcon(GattaIcons.globe, tint = preferenceIconTint()) },
-                    onClick = { onNavigate(AppRoute.TruckSim) },
-                )
             }
         }
 
@@ -127,13 +120,6 @@ internal fun CapabilityHubScreen(
                     startAction = { GattaPreferenceIcon(GattaIcons.memory, tint = preferenceIconTint()) },
                     onClick = { onNavigate(AppRoute.Memory) },
                 )
-                GattaPreferenceDivider()
-                GattaArrowPreference(
-                    title = stringResource(R.string.hub_gifts_banner),
-                    summary = stringResource(R.string.hub_gifts),
-                    startAction = { GattaPreferenceIcon(GattaIcons.gift, tint = preferenceIconTint()) },
-                    onClick = { onNavigate(AppRoute.GattaGifts) },
-                )
             }
         }
 
@@ -159,13 +145,6 @@ internal fun CapabilityHubScreen(
                     summary = stringResource(R.string.hub_hook_summary),
                     startAction = { GattaPreferenceIcon(GattaIcons.sliders, tint = preferenceIconTint()) },
                     onClick = { onNavigate(AppRoute.HookScripts) },
-                )
-                GattaPreferenceDivider()
-                GattaArrowPreference(
-                    title = stringResource(R.string.route_selfdrive),
-                    summary = stringResource(R.string.hub_selfdrive_summary),
-                    startAction = { GattaPreferenceIcon(GattaIcons.moon, tint = preferenceIconTint()) },
-                    onClick = { onNavigate(AppRoute.SelfDrive) },
                 )
                 GattaPreferenceDivider()
                 GattaArrowPreference(

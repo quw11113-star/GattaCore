@@ -295,10 +295,9 @@ internal object GattaCoreBackupRepository {
         it.register(MetadataOnlySection("gatta-core.provider-config", "Provider credentials/config are owned by Room and credential storage; omitted to avoid secret leakage"))
         it.register(GattaCoreFilesSection("appearance.background", "background", personalSensitive = true))
         it.register(SkillsBackupSection())
-        // 用户自己积累的可配置内容：知识库、工作区文件、战役记录、漏洞库缓存。
+        // 用户自己积累的可配置内容：知识库、工作区文件、漏洞库缓存。
         it.register(GattaCoreFilesSection("gatta.knowledge", "knowledge", personalSensitive = true))
         it.register(GattaCoreFilesSection("gatta.workspace", "terminal-user", personalSensitive = true))
-        it.register(GattaCoreFilesSection("gatta.war-records", "war-records"))
         it.register(GattaCoreFilesSection("gatta.vulndb", "vulndb"))
         // EigenFlux 身份凭据：containsSecrets=true → 明文导出时会被自动跳过并记 omission；
         // 只有将来接入密码加密导出（PasswordBackupCryptoProvider）才会真正写进去。
@@ -308,11 +307,5 @@ internal object GattaCoreBackupRepository {
         // StructuredPreferencesSection(SharedPreferences) 承载。
         // 该部分备份需要单独的 DataStore 读取器，暂不在此注册，
         // 避免导出一个空文件在恢复时反向清空用户设置。
-        it.register(StructuredPreferencesSection(
-            id = "gatta.gifts",
-            prefsName = "gatta_gifts",
-            allowedKeys = setOf("proactive_enabled", "quiet_hours_enabled", "target_conversation_id", "roll_history"),
-            personalSensitive = true,
-        ))
     }
 }

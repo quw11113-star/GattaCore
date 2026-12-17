@@ -135,18 +135,6 @@
             android:name=".agent.voice.GattaAssistantOverlayService"
             android:foregroundServiceType="microphone|mediaPlayback"
             android:exported="false" />
-
-        <!-- 桌宠：常驻悬浮窗。用 specialUse 是因为它既不是媒体也不是定位，
-             而是一个持续显示角色状态的界面组件。 -->
-        <service
-            android:name=".pet.PetOverlayService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="常驻悬浮窗展示角色状态与情绪" />
-        </service>
-
         <service
             android:name=".agent.voice.ReadAloudPlaybackService"
             android:exported="false"
@@ -208,15 +196,6 @@
             android:grantUriPermissions="false"
             android:permission="android.permission.MANAGE_ACCESSIBILITY" />
         <service
-            android:name=".gift.GattaGiftService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-requested proactive character message generation" />
-        </service>
-
-        <service
             android:name=".core.boot.GattaCoreAnchorService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
@@ -233,18 +212,7 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.USER_UNLOCKED" />
             </intent-filter>
-        </receiver>
-
-        <receiver
-            android:name=".gift.GattaGiftReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="android.intent.action.USER_UNLOCKED" />
-            </intent-filter>
-        </receiver>
-        <service
+        </receiver>        <service
             android:name=".agent.voice.LocalAsrWorkerService"
             android:exported="false"
             android:process=":asr_worker"
