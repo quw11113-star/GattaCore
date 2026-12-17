@@ -1,0 +1,41 @@
+name: Publish Release
+
+# 发版标签 push 后，用仓库内预先构建并签好名的 APK 直接创建正式 Release。
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: 发布 Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: 校验 APK 并创建 Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          apk="release-assets/GattaCore-${tag}.apk"
+          if [[ ! -f "$apk" ]]; then
+            echo "::error::缺少发版 APK：$apk"
+            exit 1
+          fi
+          ls -l "$apk"
+          gh release create "$tag" "$apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Gatta Core ${tag}" \
+            --generate-notes

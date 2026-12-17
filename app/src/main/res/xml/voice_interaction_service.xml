@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:recognitionService="io.gatta.core.agent.voice.GattaRecognitionService"
+    android:sessionService="io.gatta.core.agent.voice.GattaVoiceInteractionSessionService"
+    android:settingsActivity="io.gatta.core.ui.MainActivity"
+    android:supportsAssist="true"
+    android:usesAssistData="true"
+    android:usesAssistScreenshots="true"
+    android:usesAssistStructureScreenContent="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true"
+    android:supportsLocalInteraction="false" />

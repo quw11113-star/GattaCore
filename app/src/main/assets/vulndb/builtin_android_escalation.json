@@ -1,0 +1,499 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "tech-boot-patch-root",
+      "title": "Boot 镜像补丁 Root（Magisk / KernelSU / APatch）",
+      "type": "logic",
+      "severity": "critical",
+      "affected": {
+        "requiresBootloaderUnlocked": true
+      },
+      "prerequisites": "Bootloader 已解锁（Samsung 走 OEM 解锁 + Download 模式 + Odin；通用机型 fastboot flashing unlock）；能提取当前 boot/init_boot 镜像",
+      "description": "最通用的持久 root 路线：提取当前槽位 boot 镜像（Android 13+ 为 init_boot），用 Magisk 打补丁后刷回，重启即得 uid 0。KernelSU/APatch 走内核补丁实现同等效果；A/B 设备操作前先备份原镜像。本机（SM-S931N + Magisk 30.6）即为此路线在用。",
+      "exploitHint": "Magisk：https://github.com/topjohnwu/Magisk（已核实）；KernelSU：https://github.com/tiann/KernelSU（已核实）；APatch：https://github.com/bmax121/APatch（已核实）。镜像来源：dd /dev/block/by-name 对应分区，或官方固件包；权限中枢「分区手动操作」可直接备份/回写。",
+      "references": [
+        "https://github.com/topjohnwu/Magisk",
+        "https://github.com/tiann/KernelSU",
+        "https://github.com/bmax121/APatch"
+      ],
+      "notes": "三仓库均已通过 GitHub API 核实存在（2026-11-21 UTC）。confirmedWorking 属 manual 层职责：设备实际装好 Magisk 即视为该路线已验证，可在 GUI 里以 manual 条目覆盖。"
+    },
+    {
+      "id": "tech-bootloader-unlock",
+      "title": "官方 Bootloader 解锁（OEM 解锁）",
+      "type": "logic",
+      "severity": "high",
+      "affected": {},
+      "prerequisites": "开发者选项存在且可用「OEM 解锁」开关（Samsung 需联网等待解锁位下发；运营商定制机常被禁用）；解锁会清空用户数据",
+      "description": "所有 boot 补丁路线的前置闸门：允许 OEM 解锁时走官方流程把设备从 locked 转为 unlocked。Samsung：开发者选项 OEM unlock → Download 模式配合 Odin 刷补丁镜像；通用：fastboot flashing unlock。注意近年三星部分国行/运营商机型永久锁死 OEM 解锁，此类机器只能走漏洞路线或 MTK BROM（若为联发科）。",
+      "exploitHint": "Samsung：设置→开发者选项→OEM 解锁（开关可用即说明解锁位已下发），之后 Download 模式；高通通用机：fastboot flashing unlock。锁定且无法解 BL 的机型请看漏洞匹配区的 CVE 条目。",
+      "references": [
+        "https://source.android.com/security/bulletin",
+        "https://github.com/ashishb/android-security-awesome"
+      ],
+      "notes": "政策类条目：本身不是漏洞，但权限中枢提权机会区依赖它作为 READY 判定条件。"
+    },
+    {
+      "id": "mtk-brom-unpatchable",
+      "title": "MediaTek BootROM 下载模式漏洞（BROM 任意代码执行，不可修补）",
+      "type": "other",
+      "severity": "critical",
+      "affected": {
+        "socPlatforms": ["mediatek", "mtk"]
+      },
+      "prerequisites": "物理接触设备（USB 线 + 进入 BROM/Preloader 模式，多为关机短接或按住特定键）；较新 SoC 的 SLA/DAA 校验可能需要额外绕过材料",
+      "description": "联发科 BootROM 存在可利用的下载协议缺陷，可在不解锁 Bootloader、不受安全补丁影响的前提下绕过引导签名校验，任意读写 flash、关闭 DAA/SLA、刷入打过补丁的 boot 镜像实现 root。补丁级别字段对此条无效（漏洞固化在 ROM 中，只能靠换硬件修复）。",
+      "exploitHint": "mtkclient：https://github.com/bkerler/mtkclient（已核实，Mediatek Flash and Repair Utility）；kaeru：https://github.com/R0rt1z2/kaeru（已核实，MTK bootloader ARMv7 payload）。",
+      "references": [
+        "https://github.com/bkerler/mtkclient",
+        "https://github.com/R0rt1z2/kaeru"
+      ],
+      "notes": "patchBefore 对此条不适用（不可修补）。三星 Exynos / 高通机型不匹配此条。"
+    },
+    {
+      "id": "cve-2020-0069",
+      "title": "CVE-2020-0069 MediaTek cmdq 驱动任意内存读写（MediaTek-su）",
+      "type": "driver_escalation",
+      "severity": "critical",
+      "affected": {
+        "socPlatforms": ["mediatek", "mtk"],
+        "patchBefore": "2020-06-01"
+      },
+      "prerequisites": "MediaTek SoC；补丁级别早于 2020-06；普通 app 或 shell 身份即可触发",
+      "description": "联发科 Command Queue（cmdq）内核驱动对设备节点校验缺失，本地攻击者可拿到任意物理内存读写，直接改凭据提为 uid 0（俗称 MediaTek-su）。波及 2016-2020 年大量 MTK 机型与 IoT 设备，是 Android 史上覆盖面最大的驱动提权之一。",
+      "exploitHint": "自动化利用：https://github.com/R0rt1z2/AutomatedRoot（已核实，189 星，Root your MediaTek device with CVE-2020-0069）。泄露版 PoC 俗称 MediaTek-su，仅对部分机型适配。",
+      "references": [
+        "https://github.com/R0rt1z2/AutomatedRoot",
+        "https://nvd.nist.gov/vuln/detail/CVE-2020-0069"
+      ],
+      "notes": "修复时间按 Google/MTK 2020 上半年补丁节奏取 2020-06-01 保守值；个别机型修复更晚，结合实机 patch level 判断。"
+    },
+    {
+      "id": "cve-2024-31317",
+      "title": "CVE-2024-31317 Zygote 命令行注入提权（uid 0 代码执行）",
+      "type": "logic",
+      "severity": "critical",
+      "affected": {
+        "sdkMin": 28,
+        "sdkMax": 34,
+        "patchBefore": "2024-05-01"
+      },
+      "prerequisites": "本地执行权限即可（普通 app 上下文）；公开复现覆盖 Android 9~14 区间，实际可用性随机型浮动",
+      "description": "Zygote 在派生子进程时对命令行参数拼接校验不足，攻击者可注入参数劫持 app_process 生成的进程，最终以 uid 0 执行代码。公开复现集中在 Android 9-13（部分 14），2024-05 安全公告修复。",
+      "exploitHint": "PoC：https://github.com/fuhei/CVE-2024-31317（已核实，66 星，Java）；命令行工具：https://github.com/Anonymous941/zygote-injection-toolkit（已核实）；中文分析：https://www.lovei.org/archives/cve-2024-31317.html（正文需浏览器渲染）。",
+      "references": [
+        "https://github.com/fuhei/CVE-2024-31317",
+        "https://github.com/Anonymous941/zygote-injection-toolkit",
+        "https://www.lovei.org/archives/cve-2024-31317.html",
+        "https://nvd.nist.gov/vuln/detail/CVE-2024-31317"
+      ],
+      "notes": "SDK 上下限取公开复现区间（9~14）为保守值；PATCH 日期以 2024-05 公告为准。"
+    },
+    {
+      "id": "cve-2019-2215",
+      "title": "CVE-2019-2215 binder_thread use-after-free（在野利用，KEV）",
+      "type": "kernel_escalation",
+      "severity": "critical",
+      "affected": {
+        "sdkMin": 26,
+        "sdkMax": 28,
+        "patchBefore": "2019-10-01"
+      },
+      "prerequisites": "本地 app 权限即可；受影响机型以 Pixel 2 / 老旗舰为主",
+      "description": "binder 驱动 BINDER_THREAD_EXIT 后 binder_thread 结构体仍被 poll 引用造成 UAF，可劫持内核控制流拿到 root。NSA 与多起商业间谍软件在野使用，Project Zero 公开完整分析，CISA KEV 在册。",
+      "exploitHint": "Temproot for Pixel 2 / Pixel 2 XL：https://github.com/kangtastic/cve-2019-2215（已核实）。内核偏移需按机型适配。",
+      "references": [
+        "https://github.com/kangtastic/cve-2019-2215",
+        "https://bugs.chromium.org/p/project-zero/issues/detail?id=1942",
+        "https://nvd.nist.gov/vuln/detail/CVE-2019-2215"
+      ],
+      "notes": "binder UAF 不区分内核版本号，故未填 kernelPrefixes；SDK 范围按官方受影响机型（Android 8.x/9）取值。"
+    },
+    {
+      "id": "cve-2020-0041",
+      "title": "CVE-2020-0041 binder use-after-free（Pixel 系列公开利用链）",
+      "type": "kernel_escalation",
+      "severity": "critical",
+      "affected": {
+        "sdkMin": 26,
+        "sdkMax": 29,
+        "patchBefore": "2020-03-05"
+      },
+      "prerequisites": "本地 app 权限；公开利用主要验证于 Pixel 3/4",
+      "description": "binder transaction 处理中的 UAF，攻击者从普通 app 上下文拿 root。BlueFrost Security 发布完整 exploit（Pixel 4 / Android 10 实证）。",
+      "exploitHint": "https://github.com/bluefrostsecurity/CVE-2020-0041（已核实，Exploits for Android Binder bug CVE-2020-0041）。",
+      "references": [
+        "https://github.com/bluefrostsecurity/CVE-2020-0041",
+        "https://nvd.nist.gov/vuln/detail/CVE-2020-0041"
+      ],
+      "notes": "SDK 范围按官方公告受影响版本（Android 8.0-10）取值。"
+    },
+    {
+      "id": "cve-2024-43093",
+      "title": "CVE-2024-43093 FUSE 目录处理提权（在野利用）",
+      "type": "sandbox_escape",
+      "severity": "critical",
+      "affected": {
+        "sdkMin": 31,
+        "sdkMax": 35,
+        "patchBefore": "2024-11-01"
+      },
+      "prerequisites": "本地 app 权限；利用后可读写受限目录文件",
+      "description": "Android 框架对 FUSE 挂载路径的目录权限处理缺陷，攻击 app 可绕过常规权限读写敏感文件并进一步提权；官方公告标注可能已在野外被利用，2024-11 公告修复。",
+      "exploitHint": "PoC/复现实验：https://github.com/bfurkanyildiz/Android-rce-analizi（已核实，含 CVE-2024-0044/43093/23706 分析与 lab）。武器化利用需按机型适配。",
+      "references": [
+        "https://github.com/bfurkanyildiz/Android-rce-analizi",
+        "https://nvd.nist.gov/vuln/detail/CVE-2024-43093"
+      ],
+      "notes": "SDK 范围与修复日期取 2024-11 公告口径；在野状态为官方公告声明，未见完整公开武器化 PoC。"
+    },
+    {
+      "id": "cve-2024-0044",
+      "title": "CVE-2024-0044 APK 安装会话任意路径写入提权",
+      "type": "logic",
+      "severity": "high",
+      "affected": {
+        "patchBefore": "2024-03-05",
+        "requiresShell": true
+      },
+      "prerequisites": "需要 shell/ADB 身份（pm install 会话操作）；2024-03 公告修复",
+      "description": "包管理器对安装会话路径处理不当，可通过会话参数将文件写入/覆盖到任意路径（含 /data/system 下的敏感目标），从 shell 身份进一步提权。2024-03 安全公告修复。",
+      "exploitHint": "分析复现：https://github.com/bfurkanyildiz/Android-rce-analizi（已核实）。利用流程依赖 adb/pm 会话语法，按公告 PoC 步骤操作。",
+      "references": [
+        "https://github.com/bfurkanyildiz/Android-rce-analizi",
+        "https://nvd.nist.gov/vuln/detail/CVE-2024-0044"
+      ],
+      "notes": "修复日期按 2024-03 公告；受影响 Android 版本未逐机型核对，故只填 patchBefore 与 requiresShell 两个条件。"
+    },
+    {
+      "id": "cve-2023-20928",
+      "title": "CVE-2023-20928 binder use-after-free（有限在野利用）",
+      "type": "kernel_escalation",
+      "severity": "critical",
+      "affected": {
+        "sdkMin": 30,
+        "sdkMax": 33,
+        "patchBefore": "2023-03-01"
+      },
+      "prerequisites": "本地 app 权限；官方标注有限的、有针对性的在野利用",
+      "description": "binder 驱动 use-after-free，可从普通 app 提权到内核权限执行任意代码；2023-03 安全公告修复并标注在野利用（定向攻击场景）。",
+      "exploitHint": "无完整公开武器化 PoC；内核漏洞利用需按机型内核镜像适配（符号偏移/KASLR 绕过）。AndroidVTS 可做检测：https://github.com/AndroidVTS/android-vts（已核实）。",
+      "references": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2023-20928",
+        "https://source.android.com/security/bulletin",
+        "https://github.com/AndroidVTS/android-vts"
+      ],
+      "notes": "SDK 范围按 2023-03 公告（Android 11-13）取值。"
+    },
+    {
+      "id": "cve-2023-32819",
+      "title": "CVE-2023-32819 MediaTek 平台提权（在野利用）",
+      "type": "driver_escalation",
+      "severity": "critical",
+      "affected": {
+        "socPlatforms": ["mediatek", "mtk"],
+        "patchBefore": "2023-12-05"
+      },
+      "prerequisites": "MediaTek SoC；Google TAG 确认在野利用；普通本地权限触发",
+      "description": "联发科平台组件提权漏洞，Google 威胁分析组确认已被在野利用（定向攻击场景），2023-12 MediaTek 安全公告修复。",
+      "exploitHint": "无公开 PoC；修复于 MediaTek 2023-12 公告。同批次高通/三星公告可在 source.android.com/security/bulletin 查。",
+      "references": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2023-32819",
+        "https://source.android.com/security/bulletin"
+      ],
+      "notes": "细节公开有限，仅以厂商与补丁日期做匹配。"
+    },
+    {
+      "id": "cve-2022-0847",
+      "title": "CVE-2022-0847 Dirty Pipe 内核页缓存提权",
+      "type": "kernel_escalation",
+      "severity": "high",
+      "affected": {
+        "kernelPrefixes": ["5.8", "5.9", "5.10", "5.15", "5.16"],
+        "patchBefore": "2022-03-05"
+      },
+      "prerequisites": "内核 5.8~5.16.11（5.15.25/5.10.102 前）；普通本地权限",
+      "description": "Linux 内核 pipe 缓冲区标志位初始化缺陷，可绕过只读限制改写任意文件（覆盖 setuid 二进制或 ro.data），稳定拿 root。Android 12 时期部分 GKI 5.10 内核受影响，2022-03 公告修复。",
+      "exploitHint": "原始分析：https://dirtypipe.cm4all.com/（Max Kellermann）。Android 适配版 PoC 在公开仓库有多个分支，按内核版本选择。",
+      "references": [
+        "https://dirtypipe.cm4all.com/",
+        "https://nvd.nist.gov/vuln/detail/CVE-2022-0847"
+      ],
+      "notes": "kernelPrefixes 只能做前缀匹配，5.10.102+/5.15.25+ 已修复内核靠 patchBefore 兜底判定。"
+    },
+    {
+      "id": "cve-2016-5195",
+      "title": "CVE-2016-5195 Dirty Cow 内核竞态写提权",
+      "type": "kernel_escalation",
+      "severity": "high",
+      "affected": {
+        "kernelPrefixes": ["2.6", "3.", "4.0", "4.1", "4.2", "4.3", "4.4", "4.5", "4.6", "4.7", "4.8"],
+        "sdkMax": 25,
+        "patchBefore": "2016-11-05"
+      },
+      "prerequisites": "2016-11 前补丁级别；老内核（≤4.8.3）；普通 app 权限",
+      "description": "内核 mm 子系统 get_user_page 与写时复制竞态，可写只读映射文件（/system 分区文件）实现持久 root。2016-11 公告修复，大量 Android 5/6 老机型长期受影响。",
+      "exploitHint": "PoC 合集：https://github.com/dirtycow/dirtycow.github.io（dirtycow 官方页仓库）；exploit-db 搜索 dirtycow 有数十个变体。",
+      "references": [
+        "https://github.com/dirtycow/dirtycow.github.io",
+        "https://www.exploit-db.com/search/?action=search&q=dirtycow",
+        "https://nvd.nist.gov/vuln/detail/CVE-2016-5195"
+      ],
+      "notes": "对 4.9+ 内核不做匹配（已修复）；老设备即使补丁级别读不到，SDK ≤25 与内核前缀仍能给出结果。"
+    },
+    {
+      "id": "cve-2024-36971",
+      "title": "CVE-2024-36971 Android 内核远程代码执行（在野利用，KEV）",
+      "type": "kernel_escalation",
+      "severity": "critical",
+      "affected": {
+        "patchBefore": "2024-08-01"
+      },
+      "prerequisites": "本地或网络可达的触发面；Google TAG 2024-08 确认被多个商业间谍软件厂商在野利用",
+      "description": "Linux 内核漏洞，CISA KEV 记录为 Android Kernel Remote Code Execution，2024-08 安全公告修复。Google TAG 同年报告多个商业间谍软件厂商在野利用。",
+      "exploitHint": "无公开武器化 PoC；内核利用需按机型内核适配。CISA KEV 在册（dateAdded 2024-08-07，实测 KEV 2026-11-20 版）。",
+      "references": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2024-36971",
+        "https://source.android.com/security/bulletin",
+        "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+      ],
+      "notes": "patchBefore 按公告月取 2024-08-01；设备补丁级别带 -05 后缀时与公告月相差一周属正常。"
+    },
+    {
+      "id": "cve-2024-43047",
+      "title": "CVE-2024-43047 Qualcomm 芯片组 use-after-free（在野利用，KEV）",
+      "type": "driver_escalation",
+      "severity": "critical",
+      "affected": {
+        "socPlatforms": ["qualcomm", "qcom"],
+        "patchBefore": "2024-11-01"
+      },
+      "prerequisites": "高通 SoC；CISA KEV 在册（dateAdded 2024-10-08）",
+      "description": "高通多芯片组 use-after-free 漏洞，KEV 标注在野利用；修复随高通 2024-10 公告与各 OEM 2024-11/12 推送。",
+      "exploitHint": "无公开 PoC；受影响芯片组范围以高通安全公告为准。",
+      "references": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2024-43047",
+        "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+      ],
+      "notes": "patchBefore 取 2024-11-01（OEM 推送月）；部分机型实际修复可能晚于此。"
+    },
+    {
+      "id": "cve-2025-48595",
+      "title": "CVE-2025-48595 Android Framework 整数溢出提权（在野利用，KEV）",
+      "type": "sandbox_escape",
+      "severity": "critical",
+      "affected": {
+        "patchBefore": "2026-06-01"
+      },
+      "prerequisites": "本地 app 权限；CISA KEV 在册（dateAdded 2026-06-02）",
+      "description": "Android Framework 整数溢出导致代码执行，可本地提权；2026-06 安全公告修复，KEV 标注在野利用。",
+      "exploitHint": "无公开 PoC；详见 2026-06 公告。",
+      "references": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2025-48595",
+        "https://source.android.com/docs/security/bulletin/2026/2026-06-01"
+      ],
+      "notes": "公告链接取自 KEV 条目 notes 字段（实测拉取 2026-11-20 版目录）。"
+    },
+    {
+      "id": "cve-2025-48572",
+      "title": "CVE-2025-48572 Android Framework 提权（在野利用，KEV）",
+      "type": "sandbox_escape",
+      "severity": "critical",
+      "affected": {
+        "patchBefore": "2025-12-01"
+      },
+      "prerequisites": "本地 app 权限；CISA KEV 在册（dateAdded 2025-12-02）",
+      "description": "Android Framework 提权漏洞，细节未完全公开；2025-12 安全公告修复，KEV 标注在野利用。",
+      "exploitHint": "无公开 PoC；详见 2025-12 公告。",
+      "references": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2025-48572",
+        "https://source.android.com/docs/security/bulletin/2025-12-01"
+      ],
+      "notes": "细节公开有限，仅以补丁日期做匹配。"
+    },
+    {
+      "id": "cve-2025-48543",
+      "title": "CVE-2025-48543 Android Runtime（ART）use-after-free → 沙箱逃逸提权（在野利用，KEV）",
+      "type": "sandbox_escape",
+      "severity": "critical",
+      "affected": {
+        "patchBefore": "2025-09-01"
+      },
+      "prerequisites": "本地 app 权限；CISA KEV 在册（dateAdded 2025-09-04）",
+      "description": "Android Runtime（ART）use-after-free，可导致 Chrome 沙箱逃逸并进一步本地提权；2025-09 安全公告修复，KEV 标注在野利用。",
+      "exploitHint": "无公开武器化 PoC；ART 对象布局随机化按版本变化，利用需按版本适配。",
+      "references": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2025-48543",
+        "https://source.android.com/docs/security/bulletin/2025-09-01"
+      ],
+      "notes": "KEV 描述原文标注 potentially allowing a chrome sandbox escape leading to local privilege escalation。"
+    },
+    {
+      "id": "cve-2025-21042",
+      "title": "CVE-2025-21042 Samsung libimagecodec.quram.so 越界写 → 远程 RCE（在野利用，KEV）",
+      "type": "other",
+      "severity": "critical",
+      "affected": {
+        "manufacturers": ["samsung"],
+        "patchBefore": "2025-04-01"
+      },
+      "prerequisites": "三星设备；远程触发面（恶意图片/媒体内容）；这是提权链的入口原语，非直接提权",
+      "description": "三星移动设备 libimagecodec.quram.so 越界写，远程攻击者可执行任意代码；2025-04 SMR 修复，KEV 标注在野利用。作为 RCE 原语可与提权漏洞组链。",
+      "exploitHint": "无公开 PoC；修复见三星 2025-04 安全维护发布（SMR）。",
+      "references": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2025-21042",
+        "https://security.samsungmobile.com/securityUpdate.smsb?year=2025&month=04"
+      ],
+      "notes": "KEV dateAdded 2025-11-10；类型标 other（远程 RCE 入口，不是提权本身）。"
+    },
+    {
+      "id": "cve-2025-21043",
+      "title": "CVE-2025-21043 Samsung libimagecodec.quram.so 越界写 → 远程 RCE（在野利用，KEV）",
+      "type": "other",
+      "severity": "critical",
+      "affected": {
+        "manufacturers": ["samsung"],
+        "patchBefore": "2025-09-01"
+      },
+      "prerequisites": "三星设备；远程触发面（恶意图片/媒体内容）；提权链入口原语",
+      "description": "同一 quram 解码库的姊妹漏洞，越界写可远程执行任意代码；2025-09 SMR 修复，KEV 标注在野利用。",
+      "exploitHint": "无公开 PoC；修复见三星 2025-09 SMR。",
+      "references": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2025-21043",
+        "https://security.samsungmobile.com/securityUpdate.smsb?year=2025&month=09"
+      ],
+      "notes": "KEV dateAdded 2025-10-02。"
+    },
+    {
+      "id": "cve-2025-21479",
+      "title": "CVE-2025-21479 / CVE-2025-21480 Qualcomm GPU micronode 未授权命令执行（在野利用，KEV）",
+      "type": "driver_escalation",
+      "severity": "critical",
+      "affected": {
+        "socPlatforms": ["qualcomm", "qcom", "adreno"],
+        "patchBefore": "2025-06-01"
+      },
+      "prerequisites": "高通 Adreno GPU；CISA KEV 在册（dateAdded 2025-06-03，两条同源合并收录）",
+      "description": "高通 GPU micronode 未授权命令执行导致内存破坏（CVE-2025-21479 与 CVE-2025-21480 同一性质），KEV 标注在野利用；修复随高通 2025 年中公告与各 OEM 推送。",
+      "exploitHint": "无公开 PoC；受影响芯片组范围以高通公告为准。",
+      "references": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2025-21479",
+        "https://nvd.nist.gov/vuln/detail/CVE-2025-21480",
+        "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+      ],
+      "notes": "是否波及 SM8750（骁龙 8 Elite）以高通公告为准，本条不做断言。"
+    },
+    {
+      "id": "cve-2025-27038",
+      "title": "CVE-2025-27038 Qualcomm Adreno GPU use-after-free（Chrome 渲染路径，KEV）",
+      "type": "driver_escalation",
+      "severity": "high",
+      "affected": {
+        "socPlatforms": ["qualcomm", "qcom", "adreno"],
+        "patchBefore": "2025-06-01"
+      },
+      "prerequisites": "高通 Adreno GPU + 浏览器渲染触发；CISA KEV 在册（dateAdded 2025-06-03）",
+      "description": "Adreno GPU 驱动在 Chrome 渲染时触发的 use-after-free；渲染器沙箱逃逸类原语，可与后续提权链组合。修复状态以高通/OEM 公告为准。",
+      "exploitHint": "无公开武器化 PoC。",
+      "references": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2025-27038",
+        "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+      ],
+      "notes": "severity 取 high：KEV 收录但触发面依赖浏览器渲染路径。"
+    },
+    {
+      "id": "cve-2026-21385",
+      "title": "CVE-2026-21385 Qualcomm 多芯片组内存破坏（在野利用，KEV）",
+      "type": "other",
+      "severity": "critical",
+      "affected": {
+        "socPlatforms": ["qualcomm", "qcom"],
+        "patchBefore": "2026-03-01"
+      },
+      "prerequisites": "高通芯片组；CISA KEV 在册（dateAdded 2026-03-03）",
+      "description": "高通多芯片组在使用内存分配对齐时的内存破坏漏洞，KEV 标注在野利用。修复状态需查各 OEM。",
+      "exploitHint": "无公开 PoC；受影响芯片组与修复状态以高通及 OEM 公告为准。",
+      "references": [
+        "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+      ],
+      "notes": "patchBefore 取 KEV 收录月（可能偏早）；NVD 细节待补。"
+    },
+    {
+      "id": "cve-2026-3909",
+      "title": "CVE-2026-3909 Google Skia 越界写（Chrome/Android/Flutter 共用组件，KEV）",
+      "type": "other",
+      "severity": "high",
+      "affected": {
+        "patchBefore": "2026-03-13"
+      },
+      "prerequisites": "恶意 HTML 页面触发；影响 Chrome、ChromeOS、Android、Flutter；渲染器 RCE 原语（提权链前置）",
+      "description": "Skia（Chrome/WebView 底层图形库）越界写，远程攻击者可通过构造页面触发越界内存访问；KEV 标注在野利用，修复随 Chrome 2026-03 更新。",
+      "exploitHint": "无公开武器化 PoC；作为 RCE 原语可与沙箱逃逸/提权漏洞组链。",
+      "references": [
+        "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+      ],
+      "notes": "WebView/Chrome 更新独立于系统安全补丁级别：本条按系统补丁匹配可能误判已修复，命中后需核对 Chrome/WebView 版本。"
+    },
+    {
+      "id": "cve-2026-58704",
+      "title": "CVE-2026-58704 Google Pixel 基带调制解调器授权绕过提权（在野利用，KEV）",
+      "type": "other",
+      "severity": "critical",
+      "affected": {
+        "manufacturers": ["google", "pixel"],
+        "patchBefore": "2026-09-01"
+      },
+      "prerequisites": "Pixel 设备；CISA KEV 在册（dateAdded 2026-09-16）",
+      "description": "Pixel 蜂窝调制解调器授权校验逻辑错误，攻击者可绕过权限检查并提权；2026-09 Pixel 公告修复，KEV 标注在野利用。",
+      "exploitHint": "无公开 PoC；详见 Pixel 2026-09 公告。",
+      "references": [
+        "https://source.android.com/docs/security/bulletin/pixel/2026/2026-09-01",
+        "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+      ],
+      "notes": "仅 Pixel 系列匹配；公告链接取自 KEV notes 字段。"
+    },
+    {
+      "id": "mibox3s-utgard-lpe",
+      "title": "小米 Mi Box 3S（Amlogic Utgard/Mali-400）本地提权 root（2026-11 新公开，无 CVE）",
+      "type": "other",
+      "severity": "high",
+      "affected": {
+        "manufacturers": ["xiaomi"],
+        "socPlatforms": ["amlogic", "utgard", "meson"],
+        "kernelPrefixes": ["3.14"]
+      },
+      "prerequisites": "小米 Mi Box 3S（MDZ-19-AA）/ 同代 Amlogic Utgard 方案盒子；Android TV 6.0.1、内核 3.14；本地权限",
+      "description": "GPU write-back 打入未使用的 sys_call_table 槽位 → kallsyms 解析 → memcpy 写内核 → 关 SELinux 的完整 root 链，作者称已在实机验证。2026-11-15 公开，无 CVE 编号。",
+      "exploitHint": "https://github.com/wuying2021/mibox3s-utgard-lpe（已核实，MIT 协议，C 语言 PoC，topics 含 privilege-escalation/root/verified）。",
+      "references": [
+        "https://github.com/wuying2021/mibox3s-utgard-lpe"
+      ],
+      "notes": "KEV 不含此条（无 CVE 编号），属 GitHub 侦察补充。匹配范围窄：Amlogic Utgard 老款电视盒。"
+    },
+    {
+      "id": "ref-android-exploit-collections",
+      "title": "Android 漏洞/利用资源合集（检索索引）",
+      "type": "other",
+      "severity": "info",
+      "affected": {
+        "sdkMin": 99
+      },
+      "prerequisites": "无需设备条件；用于人工检索与网络更新源扩展",
+      "description": "已核实存在的公开合集与数据源：android-security-awesome（资源大全）、sundaysec/Android-Exploits（利用合集）、AndroidVTS/android-vts（漏洞检测套件）、B3nac/Android-Reports-and-Resources（HackerOne 披露报告）、Android 安全公告、CVE Details Android 产品线、Exploit-DB Android 检索、R0rt1z2/kaeru（MTK bootloader payload）。网络更新层默认源为 CISA KEV（2026-11-21 UTC 实测 HTTP 200，catalogVersion 2026.11.20，共 1790 条，其中 Android 相关 53 条、2025-06 后新增 14 条）。",
+      "exploitHint": "挖到新洞时写入 manual 层（files/vulndb/manual.json，GUI 表单或终端 write_file 均可），三层合并规则：manual > fetched > builtin。",
+      "references": [
+        "https://github.com/ashishb/android-security-awesome",
+        "https://github.com/sundaysec/Android-Exploits",
+        "https://github.com/AndroidVTS/android-vts",
+        "https://github.com/B3nac/Android-Reports-and-Resources",
+        "https://source.android.com/security/bulletin",
+        "https://www.cvedetails.com/vulnerability-list/vendor_id-1224/product_id-19997/Google-Android.html",
+        "https://www.exploit-db.com/search/?action=search&q=android",
+        "https://github.com/R0rt1z2/kaeru",
+        "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+      ],
+      "notes": "sdkMin=99 使设备匹配恒为 NO_MATCH：本条只在漏洞库管理页展示，不进匹配结果。"
+    }
+  ]
+}

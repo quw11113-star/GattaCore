@@ -1,0 +1,27 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="provider_nav_current">使用中</string>
+    <string name="provider_nav_connections">其他連線</string>
+    <string name="provider_nav_search">搜尋連線或模型</string>
+    <string name="provider_nav_add">新增連線</string>
+    <string name="provider_nav_add_hint">從目錄選擇，或手動填寫</string>
+    <string name="provider_nav_catalog">從目錄新增</string>
+    <string name="provider_nav_compatible">OpenAI 及相容服務</string>
+    <string name="provider_nav_use">使用此連線</string>
+    <string name="provider_nav_connection">連線</string>
+    <string name="provider_nav_models_tab">模型</string>
+    <string name="provider_nav_test">測試連線</string>
+    <string name="provider_nav_advanced">進階選項</string>
+    <string name="provider_nav_advanced_hint">連線選項、提示詞與重設</string>
+    <string name="provider_nav_protocol">連線選項</string>
+    <string name="provider_nav_behavior">模型提示詞</string>
+    <string name="provider_nav_save">儲存連線</string>
+    <string name="provider_nav_import_append">附加預設內容</string>
+    <string name="provider_nav_import_replace">取代為預設內容</string>
+    <string name="provider_nav_address">服務位址（Base URL）</string>
+    <string name="provider_nav_key">API 金鑰</string>
+    <string name="provider_nav_auth">連線方式</string>
+    <string name="provider_nav_account">登入帳號</string>
+    <string name="provider_nav_api_version">API 版本</string>
+    <string name="provider_nav_sync_models">同步可用模型</string>
+</resources>

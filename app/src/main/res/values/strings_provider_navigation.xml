@@ -1,0 +1,27 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="provider_nav_current">In use</string>
+    <string name="provider_nav_connections">Other connections</string>
+    <string name="provider_nav_search">Search connections or models</string>
+    <string name="provider_nav_add">Add a connection</string>
+    <string name="provider_nav_add_hint">Choose from the catalog or enter your own settings</string>
+    <string name="provider_nav_catalog">Browse connection catalog</string>
+    <string name="provider_nav_compatible">OpenAI and compatible services</string>
+    <string name="provider_nav_use">Use</string>
+    <string name="provider_nav_connection">Connection</string>
+    <string name="provider_nav_models_tab">Models</string>
+    <string name="provider_nav_test">Test connection</string>
+    <string name="provider_nav_advanced">Advanced options</string>
+    <string name="provider_nav_advanced_hint">Connection options, instructions, and reset</string>
+    <string name="provider_nav_protocol">Connection options</string>
+    <string name="provider_nav_behavior">Model instructions</string>
+    <string name="provider_nav_save">Save connection</string>
+    <string name="provider_nav_import_append">Append from preset</string>
+    <string name="provider_nav_import_replace">Replace with preset</string>
+    <string name="provider_nav_address">Service address</string>
+    <string name="provider_nav_key">API key</string>
+    <string name="provider_nav_auth">Connect with</string>
+    <string name="provider_nav_account">Sign in to account</string>
+    <string name="provider_nav_api_version">API version</string>
+    <string name="provider_nav_sync_models">Sync available models</string>
+</resources>

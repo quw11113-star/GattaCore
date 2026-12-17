@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Gatta Core 專屬 UI 文案（繁體中文，v1.00） -->
+    <string name="gatta_common_back">返回</string>
+    <string name="gatta_common_next">下一步</string>
+    <string name="gatta_common_close">關閉</string>
+    <string name="gatta_common_skip">略過</string>
+    <string name="gatta_common_later">稍後設定</string>
+    <string name="gatta_common_show">顯示</string>
+    <string name="gatta_common_hide">隱藏</string>
+    <string name="gatta_timeline_round_placeholder">第 %1$d 輪對話</string>
+    <string name="gatta_timeline_release_jump">放開立即跳轉</string>
+    <string name="gatta_permission_request_shizuku">請求 Shizuku 授權</string>
+    <string name="gatta_permission_reprobe_hint">允許後點上方「重新探測」重新整理身分</string>
+    <string name="gatta_pc_saved">已儲存</string>
+    <string name="gatta_pc_connecting">正在連線…</string>
+    <string name="gatta_pc_connected">連線正常</string>
+    <string name="gatta_pc_exporting">正在匯出…</string>
+    <string name="gatta_pc_export_ok">已匯出 %1$d 個檔案到 %2$s，整個資料夾複製到電腦後看 README.txt 或直接雙擊啟動</string>
+    <string name="gatta_pc_downloading">正在下載…</string>
+    <string name="gatta_pc_download_ok">已下載到 %1$s</string>
+</resources>

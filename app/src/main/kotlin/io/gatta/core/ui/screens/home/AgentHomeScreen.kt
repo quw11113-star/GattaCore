@@ -1,0 +1,124 @@
+package io.gatta.core.ui.screens.home
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
+import io.gatta.core.ui.components.AgentChatBody
+import io.gatta.core.ui.components.ChatUiSurfaceHost
+import io.gatta.core.ui.components.AgentConversationLoadState
+import io.gatta.core.ui.components.LocalRoleplayChat
+import io.gatta.core.ui.components.LocalAgentBrowserSession
+import io.gatta.core.agent.browser.BrowserSessionRegistry
+import io.gatta.core.ui.components.chatConversationCompositionKey
+import io.gatta.core.ui.model.AgentChatHomeUiState
+import io.gatta.core.ui.model.ConversationHistoryLoadState
+import io.gatta.core.ui.model.AgentHomeAction
+import io.gatta.core.ui.model.AgentModelPickerUiState
+import io.gatta.core.ui.model.roleplayChatUi
+
+/**
+ * AgentChatHome：首屏为聊天主舞台。
+ *
+ * 顶部入口统一由 [io.gatta.core.ui.app.AgentAppShell] 提供，
+ * 本 Screen 只负责消息流、Run trace、工具摘要和底部输入框。
+ */
+@Composable
+internal fun AgentHomeScreen(
+    state: AgentChatHomeUiState,
+    modelPickerState: AgentModelPickerUiState,
+    conversationKey: String?,
+    onAction: (AgentHomeAction) -> Unit,
+    onOpenModelProviders: () -> Unit = {},
+    isLoadingConversation: Boolean = false,
+    conversationLoadFailed: Boolean = false,
+    historyLoadState: ConversationHistoryLoadState = ConversationHistoryLoadState.Idle,
+    isDrawerOpen: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    // key 内保持完整分支，避免提前返回遗留无法转换为 DEX 的编译器标记。
+    key(chatConversationCompositionKey(conversationKey)) {
+        if (!state.isConversationLoaded) {
+            AgentConversationLoadState(
+                isLoading = isLoadingConversation,
+                failed = conversationLoadFailed,
+                onRetry = { onAction(AgentHomeAction.RetryConversationLoad) },
+                modifier = modifier,
+            )
+        } else {
+            val browser = remember(conversationKey) {
+                BrowserSessionRegistry.get(conversationKey ?: BrowserSessionRegistry.MANUAL_SESSION_KEY)
+            }
+            CompositionLocalProvider(
+                LocalRoleplayChat provides state.roleplayChatUi(),
+                LocalAgentBrowserSession provides browser,
+            ) {
+                ChatUiSurfaceHost(modifier = modifier) {
+                    AgentChatBody(
+                        conversationKey = conversationKey,
+                        onOpenModelProviders = onOpenModelProviders,
+                        messages = state.messages,
+                        modelPickerState = modelPickerState,
+                        isCompacting = state.isCompacting,
+                        input = state.input,
+                        isStreaming = state.isStreaming,
+                        reasoningEffort = state.reasoningEffort,
+                        availableReasoningEfforts = state.availableReasoningEfforts,
+                        pendingImages = state.pendingImages,
+                        pendingFileReferences = state.pendingFileReferences,
+                        queuedMessages = state.queuedMessages,
+                        inputSyncVersion = state.inputSyncVersion,
+                        messageEdit = state.messageEdit,
+                        onReasoningEffortChange = { onAction(AgentHomeAction.ReasoningEffortChanged(it)) },
+                        onCompactContext = { onAction(AgentHomeAction.CompactContext) },
+                        canCompactContext = state.canCompactContext,
+                        onModelSelected = { onAction(AgentHomeAction.ModelSelected(it)) },
+                        onSubmit = { text -> onAction(AgentHomeAction.SubmitMessage(text)) },
+                        onInterruptAndSubmit = { text -> onAction(AgentHomeAction.InterruptAndSubmitMessage(text)) },
+                        onSteerQueuedMessage = { id -> onAction(AgentHomeAction.SteerQueuedMessage(id)) },
+                        onRecallQueuedMessage = { id, draft -> onAction(AgentHomeAction.RecallQueuedMessage(id, draft)) },
+                        onRemoveQueuedMessage = { id -> onAction(AgentHomeAction.RemoveQueuedMessage(id)) },
+                        onStop = { onAction(AgentHomeAction.StopRun) },
+                        onAttachImage = { uri -> onAction(AgentHomeAction.ImageAttached(uri)) },
+                        onRemoveImage = { id -> onAction(AgentHomeAction.RemoveImage(id)) },
+                        onAttachFiles = { uris -> onAction(AgentHomeAction.FilesAttached(uris)) },
+                        onAttachFolder = { uri -> onAction(AgentHomeAction.FolderAttached(uri)) },
+                        onAttachFilePath = { path -> onAction(AgentHomeAction.FilePathAttached(path)) },
+                        onRemoveFileReference = { id -> onAction(AgentHomeAction.RemoveFileReference(id)) },
+                        onEditMessage = { id -> onAction(AgentHomeAction.EditMessage(id)) },
+                        onCancelMessageEdit = { onAction(AgentHomeAction.CancelMessageEdit) },
+                        onDeleteMessage = { id -> onAction(AgentHomeAction.DeleteMessage(id)) },
+                        onRegenerateMessage = { id -> onAction(AgentHomeAction.RegenerateMessage(id)) },
+                        onSelectReplyCandidate = { id, index -> onAction(AgentHomeAction.SelectReplyCandidate(id, index)) },
+                        onSuggestionClick = { prompt ->
+                            onAction(AgentHomeAction.SubmitMessage(prompt))
+                        },
+                        onQuickPrompt = { prompt ->
+                            onAction(AgentHomeAction.PrefillInput(prompt))
+                        },
+                        replySuggestions = state.replySuggestions,
+                        penetrationMode = state.penetrationMode,
+                        goalConversationId = conversationKey,
+                        onAdvanceGoal = { prompt ->
+                            onAction(AgentHomeAction.AdvanceGoal(prompt))
+                        },
+                        onPenetrationModeChange = { enabled ->
+                            onAction(AgentHomeAction.PenetrationModeChanged(enabled))
+                        },
+                        onRunTraceClick = { onAction(AgentHomeAction.ExpandRunTrace) },
+                        onOpenBrowser = { onAction(AgentHomeAction.OpenBrowser) },
+                        hasEarlierMessages = state.hasEarlierMessages,
+                        messageStartIndex = state.messageStartIndex,
+                        historyLoadState = historyLoadState,
+                        onLoadEarlierMessages = { onAction(AgentHomeAction.LoadEarlierMessages) },
+                        onHistoryViewportChanged = { onAction(AgentHomeAction.HistoryViewportChanged(it)) },
+                        isDrawerOpen = isDrawerOpen,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+    }
+}

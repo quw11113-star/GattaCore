@@ -1,0 +1,2585 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -192,7 +192,14 @@
+                 android:value="User-requested proactive character message generation" />
+         </service>
+ 
+-        <!-- 🎁 Gatta 送你的：想你的时候 -->
++        <receiver
++            android:name=".core.GattaCoreBootReceiver"
++            android:exported="false">
++            <intent-filter>
++                <action android:name="android.intent.action.BOOT_COMPLETED" />
++            </intent-filter>
++        </receiver>
++
+         <receiver
+             android:name=".gift.GattaGiftReceiver"
+             android:exported="false">
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/EtaApp.kt b/app/src/main/kotlin/io/github/mangi/eta/EtaApp.kt
+--- a/app/src/main/kotlin/io/github/mangi/eta/EtaApp.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/EtaApp.kt
+@@ -11,6 +11,7 @@
+ import io.github.mangi.eta.agent.terminal.TerminalRuntime
+ import io.github.mangi.eta.config.Prefs
+ import io.github.mangi.eta.core.AndroidAgentLogger
++import io.github.mangi.eta.core.GattaCoreRuntime
+ import io.github.mangi.eta.core.safeLogType
+ import io.github.mangi.eta.data.datastore.SettingsDataStore
+ import io.github.mangi.eta.data.repository.AgentMemoryRepository
+@@ -39,6 +40,7 @@
+ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
+ 
+     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++    private val gattaCoreRuntime by lazy { GattaCoreRuntime(this) }
+ 
+     interface ServiceStateListener {
+         fun onServiceStateChanged(service: XposedService?)
+@@ -49,6 +51,10 @@
+         Prefs.initLocal(this)
+         if (!AppProcessPolicy.shouldInitializeFullRuntime(Application.getProcessName(), packageName)) {
+             return
++        }
++        applicationScope.launch {
++            runCatching { gattaCoreRuntime.start() }
++                .onFailure { AndroidAgentLogger.warn("Gatta Core initialization failed: type=${it.javaClass.simpleName}") }
+         }
+         TerminalRuntime.initialize(this)
+         RootAccess.initialize(this)
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/core/CapabilityRegistry.kt b/app/src/main/kotlin/io/github/mangi/eta/core/CapabilityRegistry.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/core/CapabilityRegistry.kt
+@@ -0,0 +1,34 @@
++package io.github.mangi.eta.core
++
++import java.util.concurrent.ConcurrentHashMap
++
++data class CapabilityDescriptor(
++    val id: String,
++    val version: String,
++    val source: String,
++    val permissions: Set<CorePermission> = emptySet(),
++    val inputJsonSchema: String = "{}",
++)
++
++class CapabilityRegistry {
++    private val values = ConcurrentHashMap<String, CapabilityDescriptor>()
++
++    /** Duplicate IDs are rejected; an extension cannot replace an existing provider. */
++    fun register(capability: CapabilityDescriptor): Boolean {
++        require(ID_PATTERN.matches(capability.id)) { "Invalid capability id" }
++        require(capability.version.length in 1..64) { "Invalid capability version" }
++        require(capability.source.length in 1..128) { "Invalid capability source" }
++        require(capability.inputJsonSchema.length <= MAX_SCHEMA_CHARS) { "JSON schema too large" }
++        return values.putIfAbsent(capability.id, capability) == null
++    }
++
++    fun unregister(id: String): CapabilityDescriptor? = values.remove(id)
++    fun get(id: String): CapabilityDescriptor? = values[id]
++    fun all(): List<CapabilityDescriptor> = values.values.sortedBy { it.id }
++    fun clear() = values.clear()
++
++    private companion object {
++        val ID_PATTERN = Regex("[a-z][a-z0-9_.-]{0,127}")
++        const val MAX_SCHEMA_CHARS = 64 * 1024
++    }
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/core/GattaCoreBootReceiver.kt b/app/src/main/kotlin/io/github/mangi/eta/core/GattaCoreBootReceiver.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/core/GattaCoreBootReceiver.kt
+@@ -0,0 +1,14 @@
++package io.github.mangi.eta.core
++
++import android.content.BroadcastReceiver
++import android.content.Context
++import android.content.Intent
++
++/** User-space boundary only: does not imply system_server integration. */
++class GattaCoreBootReceiver : BroadcastReceiver() {
++    override fun onReceive(context: Context, intent: Intent) {
++        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
++            context.sendBroadcast(Intent("io.github.mangi.eta.GATTA_CORE_BOOT_COMPLETED").setPackage(context.packageName))
++        }
++    }
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/core/GattaCoreRuntime.kt b/app/src/main/kotlin/io/github/mangi/eta/core/GattaCoreRuntime.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/core/GattaCoreRuntime.kt
+@@ -0,0 +1,147 @@
++package io.github.mangi.eta.core
++
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.launch
++import kotlinx.serialization.json.Json
++import java.io.File
++import java.util.concurrent.atomic.AtomicBoolean
++
++class GattaCoreRuntime(private val context: android.content.Context) {
++    val capabilities = CapabilityRegistry()
++    val events = EventBus()
++    val permissions = PermissionBroker(context)
++    val random = RandomProvider { message ->
++        val safe = message.replace("\\", "\\\\").replace("\"", "\\\"")
++        events.publish("core.audit", "random", "{\"message\":\"$safe\"}")
++    }
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++    private val started = AtomicBoolean(false)
++    private val stopped = AtomicBoolean(false)
++    private val json = Json { ignoreUnknownKeys = false; explicitNulls = false }
++    private val privateRoot get() = File(context.filesDir, "gatta-core")
++    private val sharedRoot = File("/storage/emulated/0/AI-Bus/gatta-core/extensions")
++
++    fun start() {
++        if (stopped.get() || !started.compareAndSet(false, true)) return
++        capabilities.register(
++            CapabilityDescriptor(
++                id = "core.events",
++                version = "1",
++                source = "gatta-core",
++                inputJsonSchema = "{\"type\":\"object\"}",
++            ),
++        )
++        scope.launch {
++            loadExtensions(File(privateRoot, "extensions"), trusted = true)
++            loadExtensions(sharedRoot, trusted = false)
++        }
++        events.publish("core.started", "gatta-core")
++    }
++
++    fun publish(name: String, source: String, payload: String = "{}"): Boolean =
++        !stopped.get() && events.publish(name, source, payload)
++
++    /** Runtime lifecycle is intentionally one-shot; a stopped instance cannot be restarted. */
++    fun stop() {
++        if (!started.compareAndSet(true, false) || !stopped.compareAndSet(false, true)) return
++        events.publish("core.stopped", "gatta-core")
++        events.close()
++        scope.cancel()
++    }
++
++    private fun loadExtensions(root: File, trusted: Boolean) {
++        if (!root.isDirectory || !root.canRead()) return
++        root.listFiles()
++            .orEmpty()
++            .asSequence()
++            .filter { it.isDirectory && it.canRead() }
++            .take(MAX_EXTENSIONS)
++            .forEach { dir ->
++                val manifestFile = File(dir, "manifest.json")
++                if (!manifestFile.isFile || !manifestFile.canRead() || manifestFile.length() > MAX_MANIFEST_BYTES) return@forEach
++                runCatching {
++                    val manifestText = manifestFile.readText(Charsets.UTF_8)
++                    require(jsonDepth(manifestText) <= MAX_JSON_DEPTH) { "manifest JSON too deep" }
++                    val manifest = json.decodeFromString<ExtensionManifest>(manifestText)
++                    require(ID_PATTERN.matches(manifest.id)) { "invalid extension id" }
++                    require(manifest.version.length in 1..64) { "invalid extension version" }
++                    require(manifest.minCoreApi in 1..CORE_API) { "unsupported core API" }
++                    require(manifest.runtime == "declarative") { "runtime is not declarative" }
++                    require(manifest.entry == null) { "executable entry is unsupported" }
++                    require(manifest.contributes.size <= MAX_CONTRIBUTIONS)
++                    val skillFile = File(dir, "skill.md")
++                    if (skillFile.exists()) {
++                        require(skillFile.isFile && skillFile.canRead() && skillFile.length() <= MAX_SKILL_BYTES)
++                        // Phase one validates discoverable skill metadata but never executes or persists its body.
++                        skillFile.inputStream().buffered().use { input ->
++                            val buffer = ByteArray(SKILL_PROBE_BYTES)
++                            input.read(buffer)
++                        }
++                    }
++                    val descriptor = ExtensionDescriptor(
++                        manifest = manifest,
++                        directory = dir.absolutePath,
++                        hasSkillMarkdown = skillFile.exists(),
++                        trusted = trusted,
++                    )
++                    val declaredPermissions: Set<CorePermission> =
++                        if (descriptor.trusted) manifest.permissions else emptySet()
++                    descriptor.manifest.contributes.forEach { capabilityId ->
++                        require(ID_PATTERN.matches(capabilityId))
++                        require(
++                            capabilities.register(
++                                CapabilityDescriptor(
++                                    id = capabilityId,
++                                    version = manifest.version,
++                                    source = manifest.id,
++                                    permissions = declaredPermissions,
++                                ),
++                            ),
++                        ) { "duplicate capability id" }
++                    }
++                    events.publish("extension.loaded", manifest.id, "{\"trusted\":$trusted}")
++                }.onFailure {
++                    events.publish("extension.rejected", "gatta-core", "{\"reason\":\"invalid_manifest\"}")
++                }
++            }
++    }
++
++    private fun jsonDepth(text: String): Int {
++        var depth = 0
++        var maximum = 0
++        var quoted = false
++        var escaped = false
++        text.forEach { character ->
++            when {
++                escaped -> escaped = false
++                quoted && character == '\\' -> escaped = true
++                character == '"' -> quoted = !quoted
++                !quoted && (character == '{' || character == '[') -> {
++                    depth++
++                    maximum = maxOf(maximum, depth)
++                    require(maximum <= MAX_JSON_DEPTH) { "manifest JSON too deep" }
++                }
++                !quoted && (character == '}' || character == ']') -> {
++                    depth--
++                    require(depth >= 0) { "invalid JSON nesting" }
++                }
++            }
++        }
++        require(!quoted && depth == 0) { "invalid JSON nesting" }
++        return maximum
++    }
++
++    private companion object {
++        const val CORE_API = 1
++        const val MAX_EXTENSIONS = 64
++        const val MAX_CONTRIBUTIONS = 32
++        const val MAX_MANIFEST_BYTES = 64 * 1024L
++        const val MAX_SKILL_BYTES = 256 * 1024L
++        const val SKILL_PROBE_BYTES = 4096
++        const val MAX_JSON_DEPTH = 16
++        val ID_PATTERN = Regex("[a-z][a-z0-9_.-]{0,127}")
++    }
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/core/EventBus.kt b/app/src/main/kotlin/io/github/mangi/eta/core/EventBus.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/core/EventBus.kt
+@@ -0,0 +1,57 @@
++package io.github.mangi.eta.core
++
++import java.util.concurrent.CopyOnWriteArrayList
++import java.util.concurrent.atomic.AtomicBoolean
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.flow.Flow
++import kotlinx.coroutines.flow.MutableSharedFlow
++import kotlinx.coroutines.flow.asSharedFlow
++import kotlinx.coroutines.launch
++
++data class CoreEvent(
++    val name: String,
++    val timestampMs: Long,
++    val source: String,
++    val jsonPayload: String,
++)
++
++class EventBus {
++    private val closed = AtomicBoolean(false)
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
++    private val flow = MutableSharedFlow<CoreEvent>(extraBufferCapacity = EVENT_BUFFER)
++    private val subscribers = CopyOnWriteArrayList<(CoreEvent) -> Unit>()
++
++    fun events(): Flow<CoreEvent> = flow.asSharedFlow()
++
++    fun subscribe(handler: (CoreEvent) -> Unit): AutoCloseable {
++        if (closed.get()) return AutoCloseable { }
++        subscribers += handler
++        if (closed.get()) subscribers.remove(handler)
++        return AutoCloseable { subscribers.remove(handler) }
++    }
++
++    /** Returns false after close or when the bounded shared-flow buffer is full. */
++    fun publish(name: String, source: String, jsonPayload: String = "{}"): Boolean {
++        if (closed.get()) return false
++        val event = CoreEvent(name, System.currentTimeMillis(), source, jsonPayload)
++        val emitted = flow.tryEmit(event)
++        subscribers.forEach { handler ->
++            scope.launch {
++                // SupervisorJob plus per-handler runCatching prevents one subscriber from cancelling others.
++                runCatching { handler(event) }
++            }
++        }
++        return emitted
++    }
++
++    fun close() {
++        if (!closed.compareAndSet(false, true)) return
++        subscribers.clear()
++        scope.cancel()
++    }
++
++    private companion object { const val EVENT_BUFFER = 64 }
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/core/ExtensionManifest.kt b/app/src/main/kotlin/io/github/mangi/eta/core/ExtensionManifest.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/core/ExtensionManifest.kt
+@@ -0,0 +1,22 @@
++package io.github.mangi.eta.core
++
++import kotlinx.serialization.Serializable
++
++@Serializable
++data class ExtensionManifest(
++    val id: String,
++    val version: String,
++    val entry: String? = null,
++    val runtime: String = "declarative",
++    val contributes: List<String> = emptyList(),
++    val permissions: Set<CorePermission> = emptySet(),
++    val minCoreApi: Int = 1,
++)
++
++/** Metadata only; this is never an executable extension instance. */
++data class ExtensionDescriptor(
++    val manifest: ExtensionManifest,
++    val directory: String,
++    val hasSkillMarkdown: Boolean,
++    val trusted: Boolean,
++)
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/core/PermissionBroker.kt b/app/src/main/kotlin/io/github/mangi/eta/core/PermissionBroker.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/core/PermissionBroker.kt
+@@ -0,0 +1,111 @@
++package io.github.mangi.eta.core
++
++import android.content.Context
++import android.content.SharedPreferences
++import java.util.concurrent.ConcurrentHashMap
++import kotlinx.serialization.Serializable
++
++@Serializable
++enum class CorePermission {
++    NETWORK,
++    FILE_READ,
++    FILE_WRITE,
++    NOTIFICATIONS,
++    ACCESSIBILITY,
++    ROOT_HELPER,
++    SENSITIVE_ANDROID,
++}
++
++data class PermissionRequest(
++    val extensionId: String,
++    val capabilityId: String,
++    val permissions: Set<CorePermission>,
++)
++
++class PermissionBroker(context: Context) {
++    private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences(
++        PREFS_NAME,
++        Context.MODE_PRIVATE,
++    )
++    private val grants = ConcurrentHashMap<String, Set<CorePermission>>()
++
++    init {
++        prefs.all.forEach { (key, value) ->
++            if (key.startsWith(GRANT_PREFIX) && value is Set<*>) {
++                grants[key.removePrefix(GRANT_PREFIX)] = value.filterIsInstance<String>()
++                    .mapNotNull { runCatching { CorePermission.valueOf(it) }.getOrNull() }
++                    .toSet()
++            }
++        }
++    }
++
++    /** Records a request only. It never grants Android or Gatta Core permission. */
++    @Synchronized
++    fun request(request: PermissionRequest): Boolean {
++        if (!valid(request)) return false
++        audit("request", request, granted = false)
++        return true
++    }
++
++    /** Control-plane entry point; callers must obtain explicit user approval before invoking it. */
++    @Synchronized
++    fun grant(request: PermissionRequest): Boolean {
++        if (!valid(request)) return false
++        val key = key(request.extensionId, request.capabilityId)
++        val immutableGrant = request.permissions.toSet()
++        if (!prefs.edit().putStringSet(GRANT_PREFIX + key, immutableGrant.map { it.name }.toSet()).commit()) {
++            audit("grant_write_failed", request, granted = false)
++            return false
++        }
++        grants[key] = immutableGrant
++        audit("grant", request, granted = true)
++        return true
++    }
++
++    fun check(extensionId: String, capabilityId: String, permission: CorePermission): Boolean =
++        grants[key(extensionId, capabilityId)]?.contains(permission) == true
++
++    @Synchronized
++    fun revoke(extensionId: String, capabilityId: String): Boolean {
++        val key = key(extensionId, capabilityId)
++        val old = grants.remove(key).orEmpty()
++        val persisted = prefs.edit().remove(GRANT_PREFIX + key).commit()
++        audit(
++            action = "revoke",
++            request = PermissionRequest(extensionId, capabilityId, old),
++            granted = false,
++        )
++        return persisted
++    }
++
++    private fun valid(request: PermissionRequest): Boolean =
++        ID_PATTERN.matches(request.extensionId) &&
++            ID_PATTERN.matches(request.capabilityId) &&
++            request.permissions.isNotEmpty() &&
++            request.permissions.size <= CorePermission.values().size
++
++    private fun key(extensionId: String, capabilityId: String) = "$extensionId:$capabilityId"
++
++    private fun audit(action: String, request: PermissionRequest, granted: Boolean) {
++        prefs.edit()
++            .putLong(AUDIT_TIME, System.currentTimeMillis())
++            .putString(AUDIT_ACTION, action)
++            .putString(AUDIT_EXTENSION, request.extensionId.take(128))
++            .putString(AUDIT_CAPABILITY, request.capabilityId.take(128))
++            .putString(AUDIT_PERMISSIONS, request.permissions.map { it.name }.sorted().joinToString(","))
++            .putBoolean(AUDIT_GRANTED, granted)
++            .apply()
++    }
++
++    private companion object {
++        const val PREFS_NAME = "gatta_core_permissions"
++        const val GRANT_PREFIX = "grant:"
++        const val AUDIT_TIME = "audit:last_time"
++        const val AUDIT_ACTION = "audit:last_action"
++        const val AUDIT_EXTENSION = "audit:last_extension"
++        const val AUDIT_CAPABILITY = "audit:last_capability"
++        const val AUDIT_PERMISSIONS = "audit:last_permissions"
++        const val AUDIT_GRANTED = "audit:last_granted"
++        val ID_PATTERN = Regex("[a-z][a-z0-9_.-]{0,127}")
++    }
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/core/RandomProvider.kt b/app/src/main/kotlin/io/github/mangi/eta/core/RandomProvider.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/core/RandomProvider.kt
+@@ -0,0 +1,92 @@
++package io.github.mangi.eta.core
++
++import java.io.File
++import java.security.SecureRandom
++import java.util.concurrent.Executors
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.AtomicLong
++
++data class RandomSample(val value: Int, val source: String)
++
++class RandomProvider(private val audit: (String) -> Unit = {}) {
++    private val secure = SecureRandom()
++    private val hardwareDisabledUntil = AtomicLong(0L)
++
++    /** Hardware probing is isolated behind a bounded worker; callers always have a fast CSPRNG fallback. */
++    fun nextIntInclusive(min: Int, max: Int): RandomSample {
++        require(min <= max)
++        val bound = max.toLong() - min.toLong() + 1L
++        val now = System.currentTimeMillis()
++        if (now >= hardwareDisabledUntil.get()) {
++            tryHardwareWithTimeout(bound)?.let {
++                return RandomSample((min.toLong() + it).toInt(), "hardware_rng")
++            }
++        }
++        audit("random fallback source=kernel_csprng")
++        return RandomSample((min.toLong() + unbiasedSecure(bound)).toInt(), "kernel_csprng")
++    }
++
++    private fun tryHardwareWithTimeout(bound: Long): Long? {
++        val executor = Executors.newSingleThreadExecutor { runnable ->
++            Thread(runnable, "gatta-core-hw-rng").apply { isDaemon = true }
++        }
++        return try {
++            executor.submit(java.util.concurrent.Callable<Long?> { readHardware(bound) })
++                .get(HARDWARE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
++        } catch (error: Exception) {
++            disableHardware()
++            audit("hardware_rng unavailable type=${error.javaClass.simpleName}")
++            null
++        } finally {
++            executor.shutdownNow()
++        }
++    }
++
++    private fun readHardware(bound: Long): Long? {
++        val file = File("/dev/hw_random")
++        if (!file.isFile || !file.canRead()) return null
++        return try {
++            file.inputStream().use { input ->
++                val bytes = ByteArray(4)
++                val limit = (0x1_0000_0000L / bound) * bound
++                repeat(MAX_HARDWARE_ATTEMPTS) {
++                    var offset = 0
++                    while (offset < bytes.size) {
++                        val count = input.read(bytes, offset, bytes.size - offset)
++                        if (count <= 0) return null
++                        offset += count
++                    }
++                    val raw = (bytes[0].toInt() and 255) or
++                        ((bytes[1].toInt() and 255) shl 8) or
++                        ((bytes[2].toInt() and 255) shl 16) or
++                        ((bytes[3].toInt() and 255) shl 24)
++                    val unsigned = raw.toLong() and 0xffffffffL
++                    if (unsigned < limit) return unsigned % bound
++                }
++                null
++            }
++        } catch (error: Exception) {
++            disableHardware()
++            audit("hardware_rng read failed type=${error.javaClass.simpleName}")
++            null
++        }
++    }
++
++    private fun disableHardware() {
++        hardwareDisabledUntil.set(System.currentTimeMillis() + HARDWARE_COOLDOWN_MS)
++        audit("hardware_rng disabled temporarily")
++    }
++
++    private fun unbiasedSecure(bound: Long): Long {
++        val limit = (Long.MAX_VALUE / bound) * bound
++        while (true) {
++            val candidate = secure.nextLong() ushr 1
++            if (candidate < limit) return candidate % bound
++        }
++    }
++
++    private companion object {
++        const val MAX_HARDWARE_ATTEMPTS = 32
++        const val HARDWARE_TIMEOUT_MS = 100L
++        const val HARDWARE_COOLDOWN_MS = 60_000L
++    }
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/core/UserModelStore.kt b/app/src/main/kotlin/io/github/mangi/eta/core/UserModelStore.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/core/UserModelStore.kt
+@@ -0,0 +1,143 @@
++package io.github.mangi.eta.core
++
++import android.content.Context
++import android.util.AtomicFile
++import kotlinx.serialization.Serializable
++import kotlinx.serialization.builtins.ListSerializer
++import kotlinx.serialization.json.Json
++import java.io.BufferedWriter
++import java.io.File
++import java.io.FileOutputStream
++import java.io.OutputStreamWriter
++import kotlin.math.exp
++
++@Serializable
++data class UserPreference(
++    val key: String,
++    val score: Double,
++    val confidence: Double,
++    val evidenceCount: Int,
++    val source: String,
++    val lastSeen: Long,
++)
++
++@Serializable
++data class Evidence(
++    val key: String,
++    val delta: Double,
++    val source: String,
++    val explicitCorrection: Boolean = false,
++    val at: Long = System.currentTimeMillis(),
++)
++
++class UserModelStore(context: Context) {
++    private val root = File(context.filesDir, "gatta-core/user-model")
++    private val profile = File(root, "profile.json")
++    private val evidence = File(root, "evidence.jsonl")
++    private val checkpoint = File(root, "checkpoint")
++    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
++    private val preferenceListSerializer = ListSerializer(UserPreference.serializer())
++
++    @Synchronized
++    fun query(namespace: String): List<UserPreference> {
++        val normalized = namespace.trim().trimEnd('.')
++        if (!validNamespace(normalized) || isSensitiveNamespace(normalized)) return emptyList()
++        return readProfile().filter { it.key == normalized || it.key.startsWith("$normalized.") }
++    }
++
++    /** Validation only; proposing evidence never writes or grants access. */
++    @Synchronized
++    fun proposeEvidence(item: Evidence): Boolean = validEvidence(item)
++
++    @Synchronized
++    fun merge(items: List<Evidence>): List<UserPreference> {
++        val accepted = items.asSequence().take(MAX_MERGE_ITEMS).filter(::validEvidence).toList()
++        if (accepted.isEmpty()) return readProfile()
++        val current = readProfile().associateBy { it.key }.toMutableMap()
++        require(root.exists() || root.mkdirs()) { "cannot create user model directory" }
++        require(evidence.length() <= MAX_EVIDENCE_BYTES) { "evidence log is full" }
++        appendEvidence(accepted)
++        accepted.forEach { item ->
++            val old = current[item.key]
++            val ageDays = old?.let {
++                (System.currentTimeMillis() - it.lastSeen).coerceAtLeast(0L) / DAY_MS
++            } ?: 0.0
++            val decayed = old?.score?.times(exp(-ageDays / DECAY_DAYS)) ?: 0.0
++            val score = if (item.explicitCorrection) item.delta else decayed + item.delta.coerceIn(-1.0, 1.0)
++            current[item.key] = UserPreference(
++                key = item.key,
++                score = score.coerceIn(-1.0, 1.0),
++                confidence = if (item.explicitCorrection) 1.0 else
++                    (old?.confidence ?: 0.0).plus(CONFIDENCE_STEP).coerceAtMost(1.0),
++                evidenceCount = (old?.evidenceCount ?: 0) + 1,
++                source = item.source,
++                lastSeen = item.at,
++            )
++        }
++        writeAtomic(profile, json.encodeToString(preferenceListSerializer, current.values.sortedBy { it.key }))
++        writeAtomic(checkpoint, System.currentTimeMillis().toString())
++        return current.values.sortedBy { it.key }
++    }
++
++    private fun validEvidence(item: Evidence): Boolean =
++        validNamespace(item.key) && !isSensitiveNamespace(item.key) &&
++            SOURCE_PATTERN.matches(item.source) && item.source.length <= MAX_SOURCE_LENGTH &&
++            item.delta.isFinite() && item.delta in -1.0..1.0 &&
++            item.at > 0L && item.at <= System.currentTimeMillis() + FUTURE_SKEW_MS
++
++    private fun validNamespace(value: String): Boolean =
++        value.length in 1..MAX_KEY_LENGTH && KEY_PATTERN.matches(value)
++
++    private fun isSensitiveNamespace(value: String): Boolean =
++        value.substringBefore('.') in SENSITIVE_NAMESPACES
++
++    private fun readProfile(): List<UserPreference> = runCatching {
++        if (!profile.isFile || profile.length() > MAX_PROFILE_BYTES) emptyList()
++        else json.decodeFromString(preferenceListSerializer, profile.readText(Charsets.UTF_8))
++    }.getOrDefault(emptyList())
++
++    private fun appendEvidence(items: List<Evidence>) {
++        FileOutputStream(evidence, true).use { output ->
++            BufferedWriter(OutputStreamWriter(output, Charsets.UTF_8)).use { buffered ->
++                items.forEach { item ->
++                    buffered.append(json.encodeToString(Evidence.serializer(), item)).append('\n')
++                }
++                buffered.flush()
++            }
++            output.fd.sync()
++        }
++    }
++
++    private fun writeAtomic(target: File, text: String) {
++        target.parentFile?.let { require(it.exists() || it.mkdirs()) }
++        val atomic = AtomicFile(target)
++        val output = atomic.startWrite()
++        try {
++            val writer = OutputStreamWriter(output, Charsets.UTF_8)
++            writer.write(text)
++            writer.flush()
++            atomic.finishWrite(output)
++        } catch (error: Throwable) {
++            atomic.failWrite(output)
++            throw error
++        }
++    }
++
++    private companion object {
++        const val MAX_KEY_LENGTH = 256
++        const val MAX_SOURCE_LENGTH = 128
++        const val MAX_PROFILE_BYTES = 512 * 1024L
++        const val MAX_EVIDENCE_BYTES = 4 * 1024 * 1024L
++        const val MAX_MERGE_ITEMS = 128
++        const val FUTURE_SKEW_MS = 5 * 60 * 1000L
++        const val DAY_MS = 86_400_000.0
++        const val DECAY_DAYS = 30.0
++        const val CONFIDENCE_STEP = 0.1
++        val KEY_PATTERN = Regex("[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*")
++        val SOURCE_PATTERN = Regex("[a-z][a-z0-9_.-]{0,127}")
++        val SENSITIVE_NAMESPACES = setOf(
++            "health", "medical", "location", "religion", "politics",
++            "sexual", "biometric", "financial", "conversation", "transcript",
++        )
++    }
++}
+diff --git a/docs/GATTA_CORE_SUPER_PLATFORM.md b/docs/GATTA_CORE_SUPER_PLATFORM.md
+new file mode 100644
+--- /dev/null
++++ b/docs/GATTA_CORE_SUPER_PLATFORM.md
+@@ -0,0 +1,39 @@
++# Gatta Core 第一阶段：GKI/One UI 用户空间架构
++
++Gatta Core 是 Gatta 的唯一受信任根（trusted root）：`GattaCoreRuntime` 负责生命周期、扩展发现、能力注册、事件边界与权限代理。扩展不能替换人格、记忆或调度核心，也不能通过声明清单直接取得 Root 或 Android 敏感能力。
++
++## 当前 APK 骨架
++
++APK 主进程在 `EtaApp.onCreate` 以 `applicationScope + Dispatchers.IO` 异步启动 runtime，避免阻塞启动。`BOOT_COMPLETED` receiver 仅为 `exported=false` 的用户空间入口，转发包内事件；它不接入 system_server，也不声称是内核或系统进程事件。
++
++默认扩展目录为 `files/gatta-core/extensions`。可选共享发现目录为 `/storage/emulated/0/AI-Bus/gatta-core/extensions`，共享扩展永远标记 `untrusted`，其 manifest 的权限声明不会自动生效。只读 `manifest.json` 与 `skill.md`，不执行脚本、不动态加载 dex；限制扩展数、manifest/skill 大小、贡献数量及 runtime=`declarative`。
++
++## GKI 适配落地方案（后续安装，不在本阶段执行）
++
++Magisk 模块建议目录：
++
++```text
++/data/adb/modules/gatta-core/
++  module.prop
++  service.sh
++  system/bin/gatta-core-daemon
++  etc/gatta-core/allowlist.json
++/data/adb/gatta-core/
++  gatta-core-daemon
++  policy/
++  logs/
++```
++
++`service.sh` 应在 boot_completed 后启动 `/data/adb/gatta-core/gatta-core-daemon`，而不是修改 kernel、system_server、SystemUI 或使用 zygisk hook。daemon 与 APK 控制面通过 Unix domain socket（优先）或 localhost 上的受认证 JSON-RPC 通信；请求带版本、nonce、签名/包身份与 capability token。默认分离普通 app 与 root 身份；root helper 只暴露短时 capability token 和严格 allowlist，拒绝任意命令、任意路径和任意脚本。
++
++System UI/system_server 适配只使用稳定公开接口：受保护 Binder、显式广播、MediaSession、NotificationListener、Accessibility、ContentObserver 等。Samsung/One UI 适配器必须版本化、可禁用、可回滚，禁止直接注入系统进程。
++
++### 事件、生命周期与审计
++
++事件源分为 APK 生命周期、公开 Android 回调、daemon 设备事件和用户明确操作；每个事件记录名称、时间戳、来源与 JSON payload。daemon 应有前台/守护生命周期约束、指数退避和有限重启次数，崩溃写入环形审计日志；签名校验失败、版本不兼容、策略拒绝必须 fail-closed。模块升级前保留上一个已知可用版本，支持显式回滚。审计不得写入完整对话、密钥或敏感内容。
++
++GKI 风险包括内核 ABI 不稳定、厂商 SELinux 策略、Samsung 后台限制、存储加密/早启动时机、Magisk 更新与模块竞态。第一阶段不假设任何内核接口或 system_server 私有实现。
++
++## 明确边界
++
++本阶段不安装 Magisk 模块、不启动 daemon、不申请 Root、不向共享源码原件回写；只提交用户空间 Kotlin 骨架和方案文档。
+diff --git a/docs/GATTA_CORE_EXTENSION_API.md b/docs/GATTA_CORE_EXTENSION_API.md
+new file mode 100644
+--- /dev/null
++++ b/docs/GATTA_CORE_EXTENSION_API.md
+@@ -0,0 +1,37 @@
++# Gatta Core Extension API（第一阶段）
++
++第一阶段扩展是声明式、受限的输入资料，不是可执行插件。支持 `manifest.json`、`skill.md`，以及由核心未来适配的 MCP/HTTP JSON-RPC；当前 runtime 不执行 `entry`、脚本或不可信 dex。
++
++## manifest.json
++
++```json
++{
++  "id": "example.weather",
++  "version": "1.0.0",
++  "entry": null,
++  "runtime": "declarative",
++  "contributes": ["weather.current"],
++  "permissions": ["NETWORK"],
++  "minCoreApi": 1
++}
++```
++
++`id` 与 `version` 是稳定标识；`contributes` 仅请求能力注册；`permissions` 是声明，不是授权。共享目录扩展始终 untrusted，第一阶段不会把声明转换成 Root、网络、Accessibility 或敏感 Android 权限。
++
++## 能力与事件
++
++能力由核心注册为稳定 id、版本、来源、权限声明及 JSON Schema。扩展只能通过核心能力边界访问，不能直接调用系统服务。事件形如：
++
++```json
++{"name":"extension.loaded","timestampMs":1700000000000,"source":"gatta-core","jsonPayload":"{\"trusted\":false}"}
++```
++
++订阅者异常会被隔离；事件不是权限授予。权限请求必须经过 `PermissionBroker`，并可审计、撤销；候选扩展不能越权。
++
++## User Model
++
++只能提交结构化候选证据：`key`、`delta`、`source`、`explicitCorrection`、`at`。`UserModelStore` 只存偏好 key/score/confidence/evidenceCount/source/lastSeen，不写整段对话，不自动推断敏感属性。时间衰减降低旧证据影响；显式用户纠正优先，但仍由核心校验。`proposeEvidence` 不等于授权，只有核心合并才会更新 profile。
++
++## 后续阶段（未实现）
++
++WASM、JS、Python、companion APK、完整 MCP/HTTP 执行器、签名扩展仓库和 daemon JSON-RPC 服务均是后续阶段；不得把它们描述为当前已支持能力。
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -226,3 +226,13 @@
+ Eta 采用 [PolyForm Noncommercial License 1.0.0](LICENSE)，未经[作者](https://github.com/Mangi-11)书面授权，禁止个人二次分发、贩卖、收费代装及其他商业使用。
+ 
+ <sub></sub>社区：<a href="https://linux.do">LINUX DO</sub>
++
++### Gatta Core Backup v2
++
++The backup implementation uses a bounded, manifest-first ZIP format with staging, dry-run import plans, SHA-256 verification, path/duplicate/size/ZIP-bomb checks, dependency ordering, and atomic file-section restore snapshots. Legacy Eta JSON backups remain supported through the existing `EtaBackupRepository` adapter. Secrets, credentials, authorization material, runtime/cache/log output, built-in skills, and conversation transcripts in the user model are excluded and recorded as omissions.
++
++## Gatta Core Backup v2 交付说明
++
++Backup v2 使用带 manifest 的受限 ZIP，导出采用临时目录和同步写入；导入统一经过 staging、路径/重复路径/数量/大小/SHA-256/ZIP bomb/provider 校验，再生成 ImportPlan。存在冲突或不兼容 section 时 UI 不允许提交。文件 section 使用恢复前快照，不能安全回滚的 section 不自动导入。
++
++已实际覆盖：legacy Eta JSON adapter、Gatta Core extensions、用户模型 profile/evidence、PermissionBroker 明确 grants/audit 键、用户 skills、Gatta Gifts 明确键、Appearance background 文件。MCP 和 Provider 配置因当前源码没有可确认的安全脱敏/恢复边界，只记录 omission/重新登录提示。密钥、Authorization、Root token、验证码、剪贴板、日志、缓存、运行态、执行产物、builtin skills 和 user-model 对话均排除。旧格式已确认支持 Eta JSON；没有证据时不宣称旧 Eta ZIP。
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/repository/EtaBackupRepository.kt b/app/src/main/kotlin/io/github/mangi/eta/data/repository/EtaBackupRepository.kt
+--- a/app/src/main/kotlin/io/github/mangi/eta/data/repository/EtaBackupRepository.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/repository/EtaBackupRepository.kt
+@@ -73,7 +73,11 @@
+ internal object EtaBackupRepository {
+     private const val EXPORT_PAGE_SIZE = 64
+ 
+-    suspend fun export(context: Context, output: OutputStream): EtaBackupSummary = withContext(Dispatchers.IO) {
++    suspend fun export(
++        context: Context,
++        output: OutputStream,
++        includeSecrets: Boolean = true,
++    ): EtaBackupSummary = withContext(Dispatchers.IO) {
+         var phase = "prepare_export"
+         try {
+             val appContext = context.applicationContext
+@@ -85,7 +89,11 @@
+                 database.withTransaction {
+                     val dao = database.conversationDao()
+                     val providers = database.providerDao().providers().map {
+-                        EtaBackupProvider(it.provider.withoutOAuthSecrets(), it.models)
++                        EtaBackupProvider(
++                            if (includeSecrets) it.provider.withoutOAuthSecrets()
++                            else it.provider.withoutAllBackupSecrets(),
++                            it.models,
++                        )
+                     }
+                     val memory = AgentMemoryRepository.snapshot().content
+                     writer.value("format", String.serializer(), EtaBackupDocument.FORMAT)
+@@ -278,6 +286,13 @@
+     private fun ProviderEntity.withoutOAuthSecrets(): ProviderEntity =
+         if (authMode == ProviderAuthModes.API_KEY) this else copy(apiKey = "")
+ 
++    private fun ProviderEntity.withoutAllBackupSecrets(): ProviderEntity = copy(
++        apiKey = "",
++        customHeadersJson = "{}",
++        customBodyJson = "{}",
++        isEnabled = false,
++    )
++
+     private fun ProviderEntity.awaitingCredentialCleanup(): ProviderEntity =
+         if (ProviderAuthModes.isOAuth(authMode)) {
+             // 即使提交后进程中断，导入的相同 ID 也不能接上设备中尚未清除的旧授权。
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppRoot.kt b/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppRoot.kt
+--- a/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppRoot.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppRoot.kt
+@@ -701,6 +701,7 @@
+                     context = context,
+                     onBack = ::popRoute,
+                     onExport = agentState::exportBackup,
++                    onInspect = agentState::inspectBackup,
+                     onImport = agentState::importBackup,
+                 )
+             }
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppState.kt b/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppState.kt
+--- a/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppState.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/ui/app/AgentAppState.kt
+@@ -240,7 +240,10 @@
+     }
+ 
+     suspend fun exportBackup(output: OutputStream): EtaBackupSummary =
+-        EtaBackupRepository.export(appContext, output)
++        io.github.mangi.eta.data.repository.backup.GattaCoreBackupRepository.export(appContext, output)
++
++    suspend fun inspectBackup(input: InputStream): io.github.mangi.eta.data.repository.backup.ImportPlan =
++        io.github.mangi.eta.data.repository.backup.GattaCoreBackupRepository.inspect(appContext, input)
+ 
+     suspend fun importBackup(input: InputStream): EtaBackupSummary {
+         val locallyBusy = withContext(Dispatchers.Main.immediate) {
+@@ -275,7 +278,8 @@
+             pendingPersistence?.join()
+             return conversationLoadMutex.withLock {
+                 try {
+-                    val summary = EtaBackupRepository.import(appContext, input, onCommitted = { imported = true })
++                    val summary = io.github.mangi.eta.data.repository.backup.GattaCoreBackupRepository.import(appContext, input)
++                    imported = true
+                     reloadConversationsAfterBackup()
+                     reloaded = true
+                     summary
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/backup/DataBackupScreen.kt b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/backup/DataBackupScreen.kt
+--- a/app/src/main/kotlin/io/github/mangi/eta/ui/screens/backup/DataBackupScreen.kt
++++ b/app/src/main/kotlin/io/github/mangi/eta/ui/screens/backup/DataBackupScreen.kt
+@@ -6,6 +6,8 @@
+ import androidx.activity.compose.rememberLauncherForActivityResult
+ import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.material.icons.Icons
+@@ -27,8 +29,9 @@
+ import io.github.mangi.eta.core.safeLogType
+ import io.github.mangi.eta.core.safeStackTrace
+ import io.github.mangi.eta.data.repository.EtaBackupSummary
++import io.github.mangi.eta.data.repository.backup.ImportDisposition
++import io.github.mangi.eta.data.repository.backup.ImportPlan
+ import io.github.mangi.eta.ui.components.EtaArrowPreference
+-import io.github.mangi.eta.ui.components.EtaCard
+ import io.github.mangi.eta.ui.components.EtaPreference
+ import io.github.mangi.eta.ui.components.EtaPreferenceDefaults
+ import io.github.mangi.eta.ui.components.EtaPreferenceDivider
+@@ -46,6 +49,7 @@
+ import kotlinx.coroutines.launch
+ import top.yukonga.miuix.kmp.basic.Icon
+ import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
++import top.yukonga.miuix.kmp.basic.Text
+ import top.yukonga.miuix.kmp.theme.MiuixTheme
+ 
+ @Composable
+@@ -53,12 +57,14 @@
+     context: Context,
+     onBack: () -> Unit,
+     onExport: suspend (OutputStream) -> EtaBackupSummary,
++    onInspect: suspend (InputStream) -> ImportPlan,
+     onImport: suspend (InputStream) -> EtaBackupSummary,
+ ) {
+     val scope = rememberCoroutineScope()
+     var busy by remember { mutableStateOf(false) }
+     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+     var showImportDialog by remember { mutableStateOf(false) }
++    var pendingPlan by remember { mutableStateOf<ImportPlan?>(null) }
+ 
+     fun showFailure(throwable: Throwable) {
+         if (throwable is CancellationException) throw throwable
+@@ -71,7 +77,7 @@
+     }
+ 
+     val exportLauncher = rememberLauncherForActivityResult(
+-        contract = ActivityResultContracts.CreateDocument("application/json"),
++        contract = ActivityResultContracts.CreateDocument("application/zip"),
+     ) { uri ->
+         if (uri == null) return@rememberLauncherForActivityResult
+         scope.launch {
+@@ -79,16 +85,8 @@
+             try {
+                 val output = context.contentResolver.openOutputStream(uri)
+                     ?: error(context.getString(R.string.data_backup_file_open_failed))
+-                val summary = output.use { onExport(it) }
+-                Toast.makeText(
+-                    context,
+-                    context.getString(
+-                        R.string.data_backup_exported,
+-                        summary.conversationCount,
+-                        summary.providerCount,
+-                    ),
+-                    Toast.LENGTH_SHORT,
+-                ).show()
++                output.use { onExport(it) }
++                Toast.makeText(context, R.string.data_backup_exported, Toast.LENGTH_SHORT).show()
+             } catch (throwable: Throwable) {
+                 showFailure(throwable)
+             } finally {
+@@ -101,8 +99,19 @@
+         contract = ActivityResultContracts.OpenDocument(),
+     ) { uri ->
+         if (uri != null) {
+-            pendingImportUri = uri
+-            showImportDialog = true
++            scope.launch {
++                busy = true
++                try {
++                    val input = context.contentResolver.openInputStream(uri)
++                        ?: error(context.getString(R.string.data_backup_file_open_failed))
++                    val plan = input.use { onInspect(it) }
++                    pendingImportUri = uri
++                    pendingPlan = plan
++                    showImportDialog = true
++                } catch (throwable: Throwable) {
++                    showFailure(throwable)
++                } finally { busy = false }
++            }
+         }
+     }
+ 
+@@ -115,6 +124,22 @@
+                 EtaPreference(
+                     title = stringResource(R.string.data_backup_warning_title),
+                     summary = stringResource(R.string.data_backup_warning_summary),
++                )
++            }
++        }
++        item(key = "scope-title") {
++            EtaPreferenceGroupTitle(stringResource(R.string.data_backup_scope_title))
++        }
++        item(key = "scope-card") {
++            EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
++                EtaPreference(
++                    title = stringResource(R.string.data_backup_scope_included_title),
++                    summary = stringResource(R.string.data_backup_scope_included_summary),
++                )
++                EtaPreferenceDivider()
++                EtaPreference(
++                    title = stringResource(R.string.data_backup_scope_excluded_title),
++                    summary = stringResource(R.string.data_backup_scope_excluded_summary),
+                 )
+             }
+         }
+@@ -153,7 +178,7 @@
+                         )
+                     },
+                     onClick = {
+-                        importLauncher.launch(arrayOf("application/json", "text/plain"))
++                        importLauncher.launch(arrayOf("application/zip", "application/json", "text/plain"))
+                     },
+                 )
+             }
+@@ -164,28 +189,77 @@
+         EtaWindowDialog(
+             show = true,
+             title = stringResource(R.string.data_backup_import_confirm_title),
+-            summary = stringResource(R.string.data_backup_import_confirm_summary),
++            summary = pendingPlan?.let { plan ->
++                val counts = plan.items.groupingBy { it.disposition }.eachCount()
++                stringResource(
++                    R.string.data_backup_plan_summary,
++                    if (plan.legacy) stringResource(R.string.data_backup_format_legacy) else stringResource(R.string.data_backup_format_v2),
++                    counts[ImportDisposition.RESTORE] ?: 0,
++                    counts[ImportDisposition.SKIP] ?: 0,
++                    counts[ImportDisposition.RELOGIN_REQUIRED] ?: 0,
++                    counts[ImportDisposition.CONFLICT] ?: 0,
++                    counts[ImportDisposition.INCOMPATIBLE] ?: 0,
++                )
++            } ?: stringResource(R.string.data_backup_import_confirm_summary),
+             onDismissRequest = {
+                 if (!busy) {
+                     showImportDialog = false
+                     pendingImportUri = null
++                    pendingPlan = null
+                 }
+             },
+         ) {
+-            MiuixDialogActions(
+-                confirmText = if (busy) {
+-                    stringResource(R.string.data_backup_working)
+-                } else {
+-                    stringResource(R.string.action_import)
+-                },
+-                destructive = true,
+-                cancelEnabled = !busy,
+-                confirmEnabled = !busy,
+-                onCancel = {
+-                    showImportDialog = false
+-                    pendingImportUri = null
+-                },
+-                onConfirm = {
++            Column(modifier = Modifier.fillMaxWidth()) {
++                pendingPlan?.items?.forEach { item ->
++                    val section = when (item.sectionId) {
++                        "eta.legacy-data" -> stringResource(R.string.data_backup_section_legacy)
++                        "gatta-core.extensions" -> stringResource(R.string.data_backup_section_extensions)
++                        "gatta-core.user-model" -> stringResource(R.string.data_backup_section_user_model)
++                        "gatta-core.permissions" -> stringResource(R.string.data_backup_section_permissions)
++                        "skills.user" -> stringResource(R.string.data_backup_section_skills)
++                        "gatta.gifts" -> stringResource(R.string.data_backup_section_gifts)
++                        "appearance.background" -> stringResource(R.string.data_backup_section_background)
++                        "gatta-core.mcp" -> stringResource(R.string.data_backup_section_mcp)
++                        "gatta-core.provider-config" -> stringResource(R.string.data_backup_section_providers)
++                        else -> item.sectionId
++                    }
++                    val disposition = when (item.disposition) {
++                        ImportDisposition.RESTORE -> stringResource(R.string.data_backup_status_restore)
++                        ImportDisposition.SKIP -> stringResource(R.string.data_backup_status_skip)
++                        ImportDisposition.RELOGIN_REQUIRED -> stringResource(R.string.data_backup_status_relogin)
++                        ImportDisposition.CONFLICT -> stringResource(R.string.data_backup_status_conflict)
++                        ImportDisposition.INCOMPATIBLE -> stringResource(R.string.data_backup_status_incompatible)
++                    }
++                    Text(
++                        text = stringResource(R.string.data_backup_plan_item, section, disposition),
++                        style = MiuixTheme.textStyles.body2,
++                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
++                        modifier = Modifier.padding(vertical = 3.dp),
++                    )
++                }
++                if (pendingPlan?.canCommit == false) {
++                    Text(
++                        text = stringResource(R.string.data_backup_plan_blocked),
++                        style = MiuixTheme.textStyles.body2,
++                        color = MiuixTheme.colorScheme.error,
++                        modifier = Modifier.padding(top = 8.dp),
++                    )
++                }
++                MiuixDialogActions(
++                    confirmText = if (busy) {
++                        stringResource(R.string.data_backup_working)
++                    } else {
++                        stringResource(R.string.action_import)
++                    },
++                    destructive = true,
++                    cancelEnabled = !busy,
++                    confirmEnabled = !busy && (pendingPlan?.canCommit == true),
++                    onCancel = {
++                        showImportDialog = false
++                        pendingImportUri = null
++                        pendingPlan = null
++                    },
++                    onConfirm = {
+                     val uri = pendingImportUri ?: return@MiuixDialogActions
+                     showImportDialog = false
+                     scope.launch {
+@@ -193,25 +267,20 @@
+                         try {
+                             val input = context.contentResolver.openInputStream(uri)
+                                 ?: error(context.getString(R.string.data_backup_file_open_failed))
+-                            val summary = input.use { onImport(it) }
+-                            Toast.makeText(
+-                                context,
+-                                context.getString(
+-                                    R.string.data_backup_imported,
+-                                    summary.conversationCount,
+-                                    summary.providerCount,
+-                                ),
+-                                Toast.LENGTH_SHORT,
+-                            ).show()
++                            input.use { onImport(it) }
++                            Toast.makeText(context, R.string.data_backup_imported, Toast.LENGTH_SHORT).show()
+                         } catch (throwable: Throwable) {
+                             showFailure(throwable)
+                         } finally {
+                             pendingImportUri = null
++                            pendingPlan = null
+                             busy = false
+                         }
+                     }
+-                },
+-            )
++                    },
++                    modifier = Modifier.padding(top = 16.dp),
++                )
++            }
+         }
+     }
+ }
+@@ -237,4 +306,4 @@
+ }
+ 
+ private fun defaultBackupFileName(): String =
+-    "Eta-backup-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())}.eta-backup.json"
++    "Gatta-Core-backup-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())}.zip"
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1206,19 +1206,44 @@
+   <string name="mcp_delete_confirm">Delete %1$s? This cannot be undone.</string>
+   <string name="mcp_read_only_tool">Read-only tool</string>
+   <string name="mcp_may_modify_data">May modify data or call an external service</string>
+-  <string name="data_backup_title">Data backup</string>
++  <string name="data_backup_title">Gatta Core backup</string>
+   <string name="data_backup_actions">Backup</string>
+-  <string name="data_backup_warning_title">Keep the backup file safe</string>
+-  <string name="data_backup_warning_summary">The file contains provider API keys. It only includes conversations, model providers, and MEMORY.md.</string>
++  <string name="data_backup_warning_title">Keep the backup file private</string>
++  <string name="data_backup_warning_summary">The ZIP may contain conversations, character memories, Gatta Core user preferences, extensions, user skills and background images. Keep it as private as your chat history.</string>
+   <string name="data_backup_export">Export data</string>
+-  <string name="data_backup_export_summary">Save conversations, providers, and MEMORY.md to a JSON file</string>
++  <string name="data_backup_export_summary">Create a validated Gatta Core Backup v2 ZIP. Legacy Eta JSON files remain importable.</string>
+   <string name="data_backup_import">Import data</string>
+-  <string name="data_backup_import_summary">Replace conversations, providers, and MEMORY.md from a backup file</string>
+-  <string name="data_backup_import_confirm_title">Import Eta data?</string>
+-  <string name="data_backup_import_confirm_summary">Current conversations, providers, and MEMORY.md will be replaced. The backup may contain API keys.</string>
++  <string name="data_backup_import_summary">Inspect the backup first, then show exactly which sections will restore, skip or require login.</string>
++  <string name="data_backup_import_confirm_title">Restore this backup?</string>
++  <string name="data_backup_import_confirm_summary">The backup is validated before import. Only sections marked Restore are applied; conflicts and incompatible data block confirmation.</string>
++
++  <string name="data_backup_scope_title">Backup scope</string>
++  <string name="data_backup_scope_included_title">Included</string>
++  <string name="data_backup_scope_included_summary">Conversations, roles and memories, Gatta Core extensions and user model, user skills, allowed settings, Gatta Gifts and background images.</string>
++  <string name="data_backup_scope_excluded_title">Never included</string>
++  <string name="data_backup_scope_excluded_summary">API keys, Authorization/OAuth/MCP/Root tokens, OTPs, clipboard, logs, caches, runtime state, built-in skills and execution artifacts.</string>
++  <string name="data_backup_format_legacy">Legacy Eta JSON</string>
++  <string name="data_backup_format_v2">Gatta Core Backup v2</string>
++  <string name="data_backup_plan_summary">%1$s · restore %2$d · skip %3$d · login required %4$d · conflicts %5$d · incompatible %6$d</string>
++  <string name="data_backup_plan_item">%1$s — %2$s</string>
++  <string name="data_backup_plan_blocked">This backup cannot be imported until conflicts or incompatible sections are resolved.</string>
++  <string name="data_backup_status_restore">Restore</string>
++  <string name="data_backup_status_skip">Skip</string>
++  <string name="data_backup_status_relogin">Login required</string>
++  <string name="data_backup_status_conflict">Conflict</string>
++  <string name="data_backup_status_incompatible">Incompatible</string>
++  <string name="data_backup_section_legacy">Conversations, roles and memories</string>
++  <string name="data_backup_section_extensions">Gatta Core extensions</string>
++  <string name="data_backup_section_user_model">Gatta user model</string>
++  <string name="data_backup_section_permissions">Extension permissions</string>
++  <string name="data_backup_section_skills">User skills</string>
++  <string name="data_backup_section_gifts">Gatta Gifts</string>
++  <string name="data_backup_section_background">Background image</string>
++  <string name="data_backup_section_mcp">MCP configuration</string>
++  <string name="data_backup_section_providers">Model providers</string>
+   <string name="data_backup_working">Working…</string>
+-  <string name="data_backup_exported">Exported %1$d conversations and %2$d providers</string>
+-  <string name="data_backup_imported">Imported %1$d conversations and %2$d providers</string>
++  <string name="data_backup_exported">Gatta Core backup exported</string>
++  <string name="data_backup_imported">Backup restored; sign in again where credentials were omitted</string>
+   <string name="data_backup_failed">Backup operation failed</string>
+   <string name="data_backup_file_open_failed">Unable to open the selected file</string>
+   <string name="context_compaction">Context compaction</string>
+diff --git a/app/src/main/res/values-b+zh+Hans/strings.xml b/app/src/main/res/values-b+zh+Hans/strings.xml
+--- a/app/src/main/res/values-b+zh+Hans/strings.xml
++++ b/app/src/main/res/values-b+zh+Hans/strings.xml
+@@ -1190,19 +1190,44 @@
+   <string name="mcp_delete_confirm">删除 %1$s？此操作无法撤销。</string>
+   <string name="mcp_read_only_tool">只读工具</string>
+   <string name="mcp_may_modify_data">可能修改数据或访问外部服务</string>
+-  <string name="data_backup_title">数据备份</string>
++  <string name="data_backup_title">Gatta Core 备份</string>
+   <string name="data_backup_actions">备份</string>
+-  <string name="data_backup_warning_title">请妥善保管备份文件</string>
+-  <string name="data_backup_warning_summary">文件包含模型提供商 API Key，仅包含对话、模型提供商和 MEMORY.md。</string>
++  <string name="data_backup_warning_title">请像保管聊天记录一样保管备份</string>
++  <string name="data_backup_warning_summary">ZIP 可能包含对话、角色记忆、Gatta Core 用户偏好、扩展、用户 Skills 和背景图片。文件不会包含 API Key、Token、验证码、剪贴板、日志、缓存或运行态。</string>
+   <string name="data_backup_export">导出数据</string>
+-  <string name="data_backup_export_summary">将对话、模型提供商和 MEMORY.md 保存为 JSON 文件</string>
++  <string name="data_backup_export_summary">生成经过校验的 Gatta Core Backup v2 ZIP；仍可导入旧 Eta JSON。</string>
+   <string name="data_backup_import">导入数据</string>
+-  <string name="data_backup_import_summary">从备份文件替换对话、模型提供商和 MEMORY.md</string>
+-  <string name="data_backup_import_confirm_title">导入 Eta 数据？</string>
+-  <string name="data_backup_import_confirm_summary">当前对话、模型提供商和 MEMORY.md 将被替换，备份文件可能包含 API Key。</string>
++  <string name="data_backup_import_summary">先检查备份，再明确显示哪些部分会恢复、跳过或需要重新登录。</string>
++  <string name="data_backup_import_confirm_title">恢复这份备份？</string>
++  <string name="data_backup_import_confirm_summary">导入前会完成校验；只恢复标记为“恢复”的部分，存在冲突或不兼容时不能确认。</string>
++
++  <string name="data_backup_scope_title">备份范围</string>
++  <string name="data_backup_scope_included_title">会备份</string>
++  <string name="data_backup_scope_included_summary">对话、角色与记忆、Gatta Core 扩展和用户模型、用户 Skills、允许的设置、Gatta Gifts 与背景图片。</string>
++  <string name="data_backup_scope_excluded_title">永不备份</string>
++  <string name="data_backup_scope_excluded_summary">API Key、Authorization/OAuth/MCP/Root Token、验证码、剪贴板、日志、缓存、运行态、内置 Skills 与执行产物。</string>
++  <string name="data_backup_format_legacy">旧 Eta JSON</string>
++  <string name="data_backup_format_v2">Gatta Core Backup v2</string>
++  <string name="data_backup_plan_summary">%1$s · 恢复 %2$d · 跳过 %3$d · 需登录 %4$d · 冲突 %5$d · 不兼容 %6$d</string>
++  <string name="data_backup_plan_item">%1$s — %2$s</string>
++  <string name="data_backup_plan_blocked">存在冲突或不兼容部分，当前不能导入这份备份。</string>
++  <string name="data_backup_status_restore">恢复</string>
++  <string name="data_backup_status_skip">跳过</string>
++  <string name="data_backup_status_relogin">需要重新登录</string>
++  <string name="data_backup_status_conflict">冲突</string>
++  <string name="data_backup_status_incompatible">不兼容</string>
++  <string name="data_backup_section_legacy">对话、角色与记忆</string>
++  <string name="data_backup_section_extensions">Gatta Core 扩展</string>
++  <string name="data_backup_section_user_model">Gatta 用户模型</string>
++  <string name="data_backup_section_permissions">扩展权限</string>
++  <string name="data_backup_section_skills">用户 Skills</string>
++  <string name="data_backup_section_gifts">Gatta Gifts</string>
++  <string name="data_backup_section_background">背景图片</string>
++  <string name="data_backup_section_mcp">MCP 配置</string>
++  <string name="data_backup_section_providers">模型提供商</string>
+   <string name="data_backup_working">处理中…</string>
+-  <string name="data_backup_exported">已导出 %1$d 个对话和 %2$d 个模型提供商</string>
+-  <string name="data_backup_imported">已导入 %1$d 个对话和 %2$d 个模型提供商</string>
++  <string name="data_backup_exported">Gatta Core 备份已导出</string>
++  <string name="data_backup_imported">备份恢复完成；需要凭据的服务请重新登录</string>
+   <string name="data_backup_failed">备份操作失败</string>
+   <string name="data_backup_file_open_failed">无法打开所选文件</string>
+   <string name="voice_audio_permission">请在 Eta 应用权限中允许麦克风，然后重新唤醒；点击麦克风可打开设置</string>
+diff --git a/app/src/main/res/values-b+zh+Hant/strings.xml b/app/src/main/res/values-b+zh+Hant/strings.xml
+--- a/app/src/main/res/values-b+zh+Hant/strings.xml
++++ b/app/src/main/res/values-b+zh+Hant/strings.xml
+@@ -1178,19 +1178,44 @@
+   <string name="mcp_delete_confirm">刪除 %1$s？此操作無法復原。</string>
+   <string name="mcp_read_only_tool">唯讀工具</string>
+   <string name="mcp_may_modify_data">可能修改資料或存取外部服務</string>
+-  <string name="data_backup_title">資料備份</string>
++  <string name="data_backup_title">Gatta Core 備份</string>
+   <string name="data_backup_actions">備份</string>
+-  <string name="data_backup_warning_title">請妥善保管備份檔案</string>
+-  <string name="data_backup_warning_summary">檔案包含模型供應商 API Key，僅包含對話、模型供應商與 MEMORY.md。</string>
++  <string name="data_backup_warning_title">請像保管聊天記錄一樣保管備份</string>
++  <string name="data_backup_warning_summary">ZIP 可能包含對話、角色記憶、Gatta Core 使用者偏好、擴充、使用者 Skills 與背景圖片。檔案不會包含 API Key、Token、驗證碼、剪貼簿、日誌、快取或執行狀態。</string>
+   <string name="data_backup_export">匯出資料</string>
+-  <string name="data_backup_export_summary">將對話、模型供應商與 MEMORY.md 儲存為 JSON 檔案</string>
++  <string name="data_backup_export_summary">產生經過驗證的 Gatta Core Backup v2 ZIP；仍可匯入舊 Eta JSON。</string>
+   <string name="data_backup_import">匯入資料</string>
+-  <string name="data_backup_import_summary">從備份檔案取代對話、模型供應商與 MEMORY.md</string>
+-  <string name="data_backup_import_confirm_title">匯入 Eta 資料？</string>
+-  <string name="data_backup_import_confirm_summary">目前的對話、模型供應商與 MEMORY.md 將被取代，備份檔案可能包含 API Key。</string>
++  <string name="data_backup_import_summary">先檢查備份，再清楚顯示哪些部分會復原、略過或需要重新登入。</string>
++  <string name="data_backup_import_confirm_title">復原這份備份？</string>
++  <string name="data_backup_import_confirm_summary">匯入前會完成驗證；只復原標記為「復原」的部分，存在衝突或不相容時不能確認。</string>
++
++  <string name="data_backup_scope_title">備份範圍</string>
++  <string name="data_backup_scope_included_title">會備份</string>
++  <string name="data_backup_scope_included_summary">對話、角色與記憶、Gatta Core 擴充和使用者模型、使用者 Skills、允許的設定、Gatta Gifts 與背景圖片。</string>
++  <string name="data_backup_scope_excluded_title">永不備份</string>
++  <string name="data_backup_scope_excluded_summary">API Key、Authorization/OAuth/MCP/Root Token、驗證碼、剪貼簿、日誌、快取、執行狀態、內建 Skills 與執行產物。</string>
++  <string name="data_backup_format_legacy">舊 Eta JSON</string>
++  <string name="data_backup_format_v2">Gatta Core Backup v2</string>
++  <string name="data_backup_plan_summary">%1$s · 復原 %2$d · 略過 %3$d · 需登入 %4$d · 衝突 %5$d · 不相容 %6$d</string>
++  <string name="data_backup_plan_item">%1$s — %2$s</string>
++  <string name="data_backup_plan_blocked">存在衝突或不相容部分，目前不能匯入這份備份。</string>
++  <string name="data_backup_status_restore">復原</string>
++  <string name="data_backup_status_skip">略過</string>
++  <string name="data_backup_status_relogin">需要重新登入</string>
++  <string name="data_backup_status_conflict">衝突</string>
++  <string name="data_backup_status_incompatible">不相容</string>
++  <string name="data_backup_section_legacy">對話、角色與記憶</string>
++  <string name="data_backup_section_extensions">Gatta Core 擴充</string>
++  <string name="data_backup_section_user_model">Gatta 使用者模型</string>
++  <string name="data_backup_section_permissions">擴充權限</string>
++  <string name="data_backup_section_skills">使用者 Skills</string>
++  <string name="data_backup_section_gifts">Gatta Gifts</string>
++  <string name="data_backup_section_background">背景圖片</string>
++  <string name="data_backup_section_mcp">MCP 設定</string>
++  <string name="data_backup_section_providers">模型供應商</string>
+   <string name="data_backup_working">處理中…</string>
+-  <string name="data_backup_exported">已匯出 %1$d 個對話與 %2$d 個模型供應商</string>
+-  <string name="data_backup_imported">已匯入 %1$d 個對話與 %2$d 個模型供應商</string>
++  <string name="data_backup_exported">Gatta Core 備份已匯出</string>
++  <string name="data_backup_imported">備份復原完成；需要憑據的服務請重新登入</string>
+   <string name="data_backup_failed">備份操作失敗</string>
+   <string name="data_backup_file_open_failed">無法開啟所選檔案</string>
+   <string name="voice_audio_permission">请在 Eta 应用权限中允许麦克风，然后重新唤醒；点击麦克风可打开设置</string>
+diff --git a/docs/GATTA_CORE_BACKUP.md b/docs/GATTA_CORE_BACKUP.md
+new file mode 100644
+--- /dev/null
++++ b/docs/GATTA_CORE_BACKUP.md
+@@ -0,0 +1,60 @@
++# Gatta Core Backup v2（实际边界）
++
++## 格式与流程
++
++v2 是带 `manifest.json` 的 ZIP。导出先写入应用 cache 临时目录，完成 ZIP 并同步后才复制到用户选择的输出流。manifest 记录 schema、模式、依赖、文件路径、长度和 SHA-256。
++
++导入先 staging，再执行统一的 `stageAndValidate()`：校验 manifest 大小、section 数量、重复 section、相对路径、重复路径、ZIP 条目数、单文件/总大小、ZIP bomb 压缩比、payload 与 manifest 完整一致性、SHA-256 和 provider validate。`inspect()` 与 `import()` 共用这套校验。导入随后生成 `ImportPlan`；存在 `CONFLICT` 或 `INCOMPATIBLE` 时直接拒绝提交。`SKIP` 和 `RELOGIN_REQUIRED` 不会执行 restore provider。
++
++这不是跨 section 的数据库事务。能安全恢复的文件 section 会先制作恢复快照；提交失败时尝试恢复。没有可靠回滚边界的 section 不能自动提交，不能宣称全局原子或事务。
++
++## 实际支持的 section
++
++- `eta.legacy-data`：保留旧 Eta JSON 解析器。用户直接选择旧 JSON 时，会先调用旧校验器显示会话/消息/角色摘要，再经独立旧入口导入，不参与多 Section 联合提交。v2 内嵌的 legacy 数据在导出时清除 API Key、自定义 Header/Body 和 OAuth 凭据；恢复前先把设备当前 Eta 数据导出到私有 cache 快照，后续 Section 提交失败时使用旧导入器恢复该快照。
++- `gatta-core.extensions`：Gatta Core extensions 文件树，排除 cache/temp。
++- `gatta-core.user-model`：profile/evidence 文件树，标记为个人敏感数据但不含密钥；不导出整段对话。文件树恢复带快照。
++- `gatta-core.permissions`：只处理明确的 PermissionBroker grant 键和 audit 键；未知 SharedPreferences 键永不导出。恢复前保存允许键的快照，可 rollback。
++- `skills.user`：只导出用户 skill 子目录和结构化文本文件，明确排除 `self-improving-agent`、`skill-creator`、`skill-installer`、cache、scripts、evals、日志及执行产物。恢复只替换用户 skill 子目录，不删除 builtin。
++- `gatta.gifts`：只导出 `proactive_enabled`、`quiet_hours_enabled`、`target_conversation_id`、`roll_history`，按 key snapshot 恢复并可 rollback。
++- `appearance.background`：使用真实的 `filesDir/background` 目录，作为独立文件 section。背景设置键仍由现有 legacy Eta 设置负责，避免重复写 SettingsDataStore；背景文件恢复带快照。
++
++## 仅 omission / 不假装覆盖
++
++- MCP：当前源码没有可确认的独立 `filesDir/mcp` repository 存储路径，也没有足够的脱敏/恢复协议，因此只生成 metadata/omission，不导出伪造文件。
++- Provider config：Provider 数据实际由 Room 与凭据存储管理；没有 crypto/password UI 时不导出 API key、Authorization、OAuth 或其他凭据。provider metadata 只标记 `RELOGIN_REQUIRED`，不自动恢复。
++- 任何 `containsSecrets` provider：导出前直接跳过，不会因为只写 omission 仍把文件打进 ZIP。
++
++## UI
++
++DataBackupScreen 选择文件后先调用 `inspectBackup`，显示 legacy/v2、restore/skip/relogin/conflict/incompatible 数量；只有 `ImportPlan.canCommit` 时才启用二次确认。现有 AgentAppState 的运行态检查、持久化暂停和导入后 reload 流程保留。
++
++## 兼容性声明
++
++已确认兼容的是旧 Eta JSON 备份入口；没有证据证明存在另一种旧 Eta ZIP 格式，因此不宣称旧 Eta ZIP 兼容。v2 ZIP 只按本 manifest/schema 解析。
++
++## 永不导出
++
++API key、Authorization、Root token、验证码/OTP、剪贴板、日志、缓存、运行态、执行产物、builtin skills、未知 SharedPreferences 键和 user-model 中的整段对话均排除。
++
++## 第四阶段安全验证
++
++已为纯规则和 Robolectric 环境补充测试样例：安全相对路径、路径穿越、控制字符、Section 依赖顺序与循环、ImportPlan 门禁、未知可选 Section、安全跳过、未知 Section 的哈希错误、未声明 payload、重复 manifest 路径和单 entry 字节上限。
++
++回滚状态机遵循以下原则：
++
++- 文件树恢复失败时，若恢复旧快照本身失败，清理阶段保留快照供人工修复，不删除最后一份恢复材料；
++- 用户 Skill 联合回滚时，会删除本次新安装的 Skill，再恢复原有 Skill 快照；
++- Section `prepareImport()` 中途失败时，已经准备的 Section 会执行 cleanup，不长期遗留暂存目录；
++- 所有 manifest payload（包括未知但可跳过的未来可选 Section）均校验长度与 SHA-256，不能以“未知所以不恢复”为由跳过完整性检查。
++
++
++## 第五阶段备份界面
++
++备份页已更新为 Gatta Core Backup v2：
++
++- 首页明确显示实际包含范围与永不包含的敏感数据，不再声称备份文件包含 API Key；
++- 默认导出文件名改为 `Gatta-Core-backup-YYYYMMDD-HHmm.zip`；
++- 选择导入文件后先运行完整预检，再显示 legacy/v2 类型与 restore、skip、relogin、conflict、incompatible 数量；
++- 确认框逐项显示对话与角色、扩展、用户模型、权限、用户 Skills、Gatta Gifts、背景图片、MCP 和 Provider 的处理状态；
++- 出现冲突或不兼容时禁用确认按钮；恢复完成后明确提醒对已省略凭据的服务重新登录；
++- 英文、简体中文和繁体中文资源已同步。
+diff --git a/docs/GATTA_CORE_BACKUP_SCOPE_AUDIT.md b/docs/GATTA_CORE_BACKUP_SCOPE_AUDIT.md
+new file mode 100644
+--- /dev/null
++++ b/docs/GATTA_CORE_BACKUP_SCOPE_AUDIT.md
+@@ -0,0 +1,57 @@
++# Gatta Core 备份范围审计
++
++本文件记录第二阶段对真实存储位置与安全边界的核对结果，供后续实现使用。此阶段不处理聊天背景 UI。
++
++## 已确认的数据源
++
++- 主 Room 数据库：`databases/eta.db`。会话、消息、上下文 checkpoint、角色、MCP server、Provider 与模型均在这里。
++- Settings DataStore：`datastore/eta_settings.preferences_pb`（逻辑名称 `eta_settings`）。保存 Provider/模型选择、Memory、外观和背景图设置。
++- 角色资产与角色记忆：现有 `CharacterBackupTransfer` 已随 legacy Eta JSON 导出。
++- Gatta Core extensions：`files/gatta-core/extensions/`。
++- Gatta Core User Model：`files/gatta-core/user-model/`，只允许 `profile.json`、`evidence.jsonl`、`checkpoint`。
++- PermissionBroker：SharedPreferences `gatta_core_permissions`，仅允许 `grant:*` 与六个 `audit:last_*` 键。
++- Gatta Gifts：SharedPreferences `gatta_gifts`，仅允许 `proactive_enabled`、`quiet_hours_enabled`、`target_conversation_id`、`roll_history`。
++- 用户 Skills：`files/skills/<id>/`；内置 ID `self-improving-agent`、`skill-creator`、`skill-installer` 不进入用户技能备份。
++- 背景图文件：`files/background/`；启停、文件名和 scrim 由 `eta_settings` / legacy 设置保存。
++
++## 当前真实覆盖
++
++### `eta.legacy-data`
++
++现有 Eta JSON 已真实覆盖：Provider/Model 的脱敏数据、会话、消息、checkpoint、当前会话状态、Agent Memory、角色、persona、角色头像、角色记忆，以及选中的 Provider/Model。API Key 会清空。
++
++旧导入器使用 Room transaction，并恢复 Memory、角色资产和设置。旧 JSON 现在走独立预检/导入路径；v2 内嵌 legacy 数据在提交前额外创建当前状态快照，后续 Section 失败时使用旧导入器恢复快照。v2 导出的 legacy 数据会清空 API Key、自定义 Header/Body 与 OAuth 凭据；恢复后需要重新填写凭据。
++
++### 可独立安全恢复
++
++- `gatta-core.extensions`
++- `gatta-core.user-model`
++- `gatta-core.permissions`（显式 key allowlist）
++- `skills.user`
++- `gatta.gifts`（显式 key allowlist）
++- `appearance.background`
++
++这些 section 使用文件树快照或 key 级 SharedPreferences 快照进行 rollback。
++
++## 目前只做 omission / metadata
++
++### MCP
++
++真实配置位于 Room 表 `mcp_servers`，Bearer Token 位于 `McpSecretStore` 的独立 SharedPreferences。后续应新增字段级脱敏的 `McpMetadataBackupSection`；Token 永不导出，恢复后要求重新登录。
++
++### Provider
++
++真实配置位于 Room 表 `providers` / `provider_models`；ProviderEntity 包含 `apiKey`、`customHeadersJson`，OAuth 凭据另有 CredentialRepository。当前继续依赖 legacy adapter 的脱敏语义；独立 Provider section 在字段级脱敏与事务恢复完成前不得启用。
++
++## 永不备份
++
++API Key、Authorization、OAuth Token、MCP Bearer Token、Root Token、验证码/OTP、剪贴板、日志、缓存、临时文件、运行态、后台任务输出、内置 Skills、脚本执行产物，以及 User Model 中重复保存的完整对话 transcript。
++
++## 本阶段发现并修复
++
++1. `StructuredPreferencesSection` 校验原先会错误拒绝合法 `grant:*` 前缀；现已统一使用 key + prefix allowlist。
++2. `Set<String>` 恢复前原先会错误强转为 `JsonPrimitive`；现已按 `JsonArray` / `JsonPrimitive` 分支解析。
++
++## UI 待办（最后阶段）
++
++用户反馈：自定义背景与人物图层的深色区域重叠时，文字可读性不足。后续单独处理动态文字对比度、局部 scrim / gradient、人物遮挡区域和消息气泡材质；本阶段不修改 UI。
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/AtomicFileSection.kt b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/AtomicFileSection.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/AtomicFileSection.kt
+@@ -0,0 +1,75 @@
++package io.github.mangi.eta.data.repository.backup
++
++import android.content.Context
++import java.io.File
++
++/** Stages a user-owned tree and keeps a recovery snapshot until installation succeeds. */
++internal class AtomicFileSection(
++    override val id: String,
++    private val sourceRoot: (Context) -> File,
++    private val targetRoot: (Context) -> File,
++    override val personalSensitive: Boolean = false,
++    override val supportedModes: Set<BackupMode> = setOf(BackupMode.FULL),
++    override val dependencies: Set<String> = emptySet(),
++) : BackupSectionProvider {
++    override val schemaVersion = 1
++    override suspend fun estimateBytes(context: Context) = sourceRoot(context).walkTopDown().filter { it.isFile }.sumOf { it.length() }
++    override suspend fun export(export: BackupExportContext, targetDirectory: File) {
++        val source = sourceRoot(export.context)
++        if (!source.exists()) return
++        if (source.isFile) BackupFiles.copyBounded(source, File(targetDirectory, source.name))
++        else source.walkTopDown().filter { it.isFile && !it.path.contains("/cache/") && !it.name.endsWith(".tmp") }.forEach { file ->
++            val relative = source.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/')
++            BackupFiles.copyBounded(file, BackupFiles.resolveInside(targetDirectory, relative))
++        }
++    }
++    override suspend fun validate(context: Context, sourceDirectory: File, manifest: BackupSectionManifest) =
++        manifest.files.forEach { BackupFiles.requireSafeRelativePath(it.path) }
++    override suspend fun prepareImport(context: Context, sourceDirectory: File, manifest: BackupSectionManifest): PreparedBackupSection {
++        val root = targetRoot(context).canonicalFile
++        val staging = File(context.cacheDir, "backup_restore_${id.replace('.', '_')}_${System.nanoTime()}").canonicalFile
++        val snapshot = File(context.cacheDir, "backup_snapshot_${id.replace('.', '_')}_${System.nanoTime()}").canonicalFile
++        val targetStore = java.nio.file.Files.getFileStore(root.parentFile.toPath())
++        val stagingStore = java.nio.file.Files.getFileStore(staging.parentFile.toPath())
++        require(targetStore == stagingStore) { "target and staging must share a filesystem" }
++        val prefix = "$id/"
++        manifest.files.forEach { item ->
++            val rel = item.path.removePrefix(prefix)
++            require(rel != item.path) { "section path outside $id" }
++            BackupFiles.copyBounded(BackupFiles.resolveInside(sourceDirectory, item.path), BackupFiles.resolveInside(staging, rel))
++        }
++        return object : PreparedBackupSection {
++            private var committed = false
++            private var snapshotCreated = false
++            private var installed = false
++            private var rollbackAttempted = false
++            override suspend fun commit() {
++                if (root.exists()) {
++                    require(root.renameTo(snapshot)) { "unable to create recovery snapshot for $id" }
++                    snapshotCreated = true
++                }
++                try {
++                    require(staging.renameTo(root)) { "unable to install staged section $id" }
++                    installed = true
++                    committed = true
++                } catch (failure: Throwable) {
++                    if (snapshotCreated && !root.exists()) require(snapshot.renameTo(root)) { "unable to restore snapshot for $id" }
++                    throw failure
++                }
++            }
++            override suspend fun rollback(cause: Throwable) {
++                if (!committed) return
++                rollbackAttempted = true
++                if (installed && root.exists()) require(root.deleteRecursively())
++                if (snapshotCreated) require(snapshot.renameTo(root)) { "unable to rollback section $id" }
++                installed = false
++                committed = false
++            }
++            override suspend fun cleanup() {
++                staging.deleteRecursively()
++                // A failed rollback must preserve the only recovery snapshot for manual repair.
++                if (committed && !rollbackAttempted && snapshot.exists()) snapshot.deleteRecursively()
++            }
++        }
++    }
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/BackupFiles.kt b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/BackupFiles.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/BackupFiles.kt
+@@ -0,0 +1,80 @@
++package io.github.mangi.eta.data.repository.backup
++
++import java.io.File
++import java.io.FileInputStream
++import java.io.FileOutputStream
++import java.io.FilterInputStream
++import java.security.MessageDigest
++
++internal object BackupFiles {
++    fun requireSafeRelativePath(path: String): String {
++        require(path.isNotBlank() && path.length <= BackupLimits.MAX_PATH_LENGTH)
++        require(!path.startsWith('/') && !path.startsWith('\\'))
++        require(!path.contains('\\'))
++        require(path.none { it == '\u0000' || it.code < 32 })
++        val parts = path.split('/')
++        require(parts.none { it.isBlank() || it == "." || it == ".." })
++        require(!parts.first().contains(':'))
++        return parts.joinToString("/")
++    }
++
++    fun resolveInside(root: File, relative: String): File {
++        val safe = requireSafeRelativePath(relative)
++        val canonicalRoot = root.canonicalFile
++        val candidate = File(canonicalRoot, safe).canonicalFile
++        require(candidate.path.startsWith(canonicalRoot.path + File.separator)) { "Path escapes backup root" }
++        return candidate
++    }
++
++    fun sha256(file: File): String {
++        val digest = MessageDigest.getInstance("SHA-256")
++        FileInputStream(file).use { input ->
++            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
++            while (true) {
++                val count = input.read(buffer)
++                if (count < 0) break
++                digest.update(buffer, 0, count)
++            }
++        }
++        return digest.digest().joinToString("") { "%02x".format(it) }
++    }
++
++    fun copyBounded(source: File, target: File, maxBytes: Long = BackupLimits.MAX_ENTRY_BYTES): Long {
++        require(source.isFile && !java.nio.file.Files.isSymbolicLink(source.toPath()))
++        target.parentFile?.mkdirs()
++        var total = 0L
++        FileInputStream(source).use { input ->
++            FileOutputStream(target).use { output ->
++                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
++                while (true) {
++                    val count = input.read(buffer)
++                    if (count < 0) break
++                    total += count
++                    require(total <= maxBytes) { "Backup entry exceeds size limit" }
++                    output.write(buffer, 0, count)
++                }
++                output.fd.sync()
++            }
++        }
++        return total
++    }
++
++    fun deleteQuietly(file: File) { if (file.exists()) file.deleteRecursively() }
++}
++
++internal class CountingLimitedInput(
++    input: java.io.InputStream,
++    private val perEntryLimit: Long,
++    private val totalCounter: LongArray,
++) : FilterInputStream(input) {
++    private var entryBytes = 0L
++    override fun read(): Int = super.read().also { if (it >= 0) count(1) }
++    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
++        super.read(buffer, offset, length).also { if (it > 0) count(it.toLong()) }
++    private fun count(value: Long) {
++        entryBytes += value
++        totalCounter[0] += value
++        require(entryBytes <= perEntryLimit) { "ZIP entry exceeds size limit" }
++        require(totalCounter[0] <= BackupLimits.MAX_TOTAL_BYTES) { "Backup exceeds total size limit" }
++    }
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/BackupModels.kt b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/BackupModels.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/BackupModels.kt
+@@ -0,0 +1,111 @@
++package io.github.mangi.eta.data.repository.backup
++
++import android.content.Context
++import java.io.File
++import kotlinx.serialization.Serializable
++
++@Serializable
++internal enum class BackupMode { FULL, SETTINGS_ONLY, PERSONAL_DATA, EXTENSIONS_ONLY }
++
++@Serializable
++internal data class BackupManifest(
++    val format: String = FORMAT,
++    val schemaVersion: Int = SCHEMA_VERSION,
++    val coreApi: Int,
++    val appVersion: String,
++    val createdAt: Long,
++    val deviceIndependent: Boolean = true,
++    val mode: BackupMode,
++    val sections: List<BackupSectionManifest>,
++    val omissions: List<String> = emptyList(),
++) {
++    companion object {
++        const val FORMAT = "gatta-core-backup"
++        const val SCHEMA_VERSION = 2
++    }
++}
++
++@Serializable
++internal data class BackupSectionManifest(
++    val id: String,
++    val schemaVersion: Int,
++    val dependencies: List<String> = emptyList(),
++    val required: Boolean,
++    val sensitive: Boolean,
++    val encrypted: Boolean = false,
++    val files: List<BackupFileManifest>,
++)
++
++@Serializable
++internal data class BackupFileManifest(
++    val path: String,
++    val size: Long,
++    val sha256: String,
++)
++
++@Serializable
++internal data class BackupOmission(val sectionId: String, val reason: String)
++
++internal enum class ImportDisposition { RESTORE, SKIP, CONFLICT, RELOGIN_REQUIRED, INCOMPATIBLE }
++
++internal data class ImportPlanItem(
++    val sectionId: String,
++    val disposition: ImportDisposition,
++    val detail: String,
++)
++
++internal data class ImportPlan(
++    val legacy: Boolean,
++    val items: List<ImportPlanItem>,
++) {
++    /** A plan containing conflicts/incompatibilities must be explicitly resolved before commit. */
++    val canCommit: Boolean get() = items.none { it.disposition == ImportDisposition.INCOMPATIBLE || it.disposition == ImportDisposition.CONFLICT }
++}
++
++internal interface BackupCryptoProvider {
++    val id: String
++    fun encrypt(input: File, output: File): Nothing = error("Backup encryption is not implemented")
++    fun decrypt(input: File, output: File): Nothing = error("Backup encryption is not implemented")
++}
++
++internal data class BackupExportContext(
++    val context: Context,
++    val mode: BackupMode,
++    val includeSensitive: Boolean,
++)
++
++internal interface PreparedBackupSection {
++    suspend fun commit()
++    suspend fun rollback(cause: Throwable)
++    suspend fun cleanup() = Unit
++}
++
++internal interface BackupSectionProvider {
++    val id: String
++    val schemaVersion: Int
++    val dependencies: Set<String> get() = emptySet()
++    /** True only for sections containing credentials/tokens or other secrets. */
++    val containsSecrets: Boolean get() = false
++    /** User data may be sensitive but is safe in plaintext when structurally filtered. */
++    val personalSensitive: Boolean get() = false
++    val exportableWithoutEncryption: Boolean get() = !containsSecrets
++    val omissionReason: String? get() = null
++    val sensitive: Boolean get() = containsSecrets || personalSensitive
++    val required: Boolean get() = false
++    val supportedModes: Set<BackupMode> get() = setOf(BackupMode.FULL)
++
++    suspend fun estimateBytes(context: Context): Long
++    suspend fun export(export: BackupExportContext, targetDirectory: File)
++    suspend fun validate(context: Context, sourceDirectory: File, manifest: BackupSectionManifest)
++    suspend fun prepareImport(context: Context, sourceDirectory: File, manifest: BackupSectionManifest): PreparedBackupSection
++    fun requiresRelogin(): Boolean = false
++}
++
++internal object BackupLimits {
++    const val MAX_ENTRIES = 4096
++    const val MAX_SECTIONS = 128
++    const val MAX_ENTRY_BYTES = 64L * 1024L * 1024L
++    const val MAX_TOTAL_BYTES = 512L * 1024L * 1024L
++    const val MAX_MANIFEST_BYTES = 2L * 1024L * 1024L
++    const val MAX_PATH_LENGTH = 240
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/BackupSectionRegistry.kt b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/BackupSectionRegistry.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/BackupSectionRegistry.kt
+@@ -0,0 +1,54 @@
++package io.github.mangi.eta.data.repository.backup
++
++import java.util.concurrent.ConcurrentHashMap
++
++internal class BackupSectionRegistry {
++    private val providers = ConcurrentHashMap<String, BackupSectionProvider>()
++
++    fun register(provider: BackupSectionProvider): Boolean {
++        require(ID_PATTERN.matches(provider.id)) { "Invalid backup section id" }
++        require(provider.schemaVersion > 0) { "Invalid backup section schema" }
++        require(provider.dependencies.none { it == provider.id }) { "Backup section depends on itself" }
++        return providers.putIfAbsent(provider.id, provider) == null
++    }
++
++    fun unregister(id: String): BackupSectionProvider? = providers.remove(id)
++    fun get(id: String): BackupSectionProvider? = providers[id]
++
++    fun ordered(selected: Set<String>? = null): List<BackupSectionProvider> {
++        val snapshot = providers.toSortedMap().filterKeys { selected == null || it in selected }
++        val result = mutableListOf<BackupSectionProvider>()
++        val permanent = mutableSetOf<String>()
++        val temporary = mutableSetOf<String>()
++        fun visit(id: String) {
++            if (id in permanent) return
++            require(temporary.add(id)) { "Backup section dependency cycle at $id" }
++            val provider = snapshot[id] ?: error("Missing backup section dependency: $id")
++            provider.dependencies.sorted().forEach { dependency ->
++                require(dependency in snapshot) { "Missing backup section dependency: $dependency" }
++                visit(dependency)
++            }
++            temporary.remove(id)
++            permanent += id
++            result += provider
++        }
++        snapshot.keys.forEach(::visit)
++        return result
++    }
++
++    private companion object { val ID_PATTERN = Regex("[a-z][a-z0-9_.-]{0,127}") }
++}
++
++/** Untrusted extensions may propose metadata/data, but cannot install import executors. */
++internal data class BackupSectionProposal(
++    val extensionId: String,
++    val sectionId: String,
++    val schemaVersion: Int,
++    val metadataOnly: Boolean = true,
++)
++
++internal class ControlledBackupSectionRegistration(private val registry: BackupSectionRegistry) {
++    fun registerTrusted(provider: BackupSectionProvider): Boolean = registry.register(provider)
++    fun proposeUntrusted(proposal: BackupSectionProposal): Boolean =
++        proposal.metadataOnly && proposal.extensionId.isNotBlank() && proposal.sectionId.isNotBlank()
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/GattaCoreBackupRepository.kt b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/GattaCoreBackupRepository.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/GattaCoreBackupRepository.kt
+@@ -0,0 +1,244 @@
++package io.github.mangi.eta.data.repository.backup
++
++import android.content.Context
++import java.io.File
++import java.io.FileInputStream
++import java.io.FileOutputStream
++import java.io.InputStream
++import java.io.BufferedInputStream
++import java.io.OutputStream
++import java.util.zip.ZipEntry
++import java.util.zip.ZipInputStream
++import java.util.zip.ZipOutputStream
++import kotlinx.serialization.json.Json
++
++internal class GattaCoreBackupException(message: String, cause: Throwable? = null) : IllegalArgumentException(message, cause)
++
++internal object GattaCoreBackupRepository {
++    private val SHA256_PATTERN = Regex("[0-9a-f]{64}")
++    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = false; explicitNulls = false }
++
++    suspend fun export(context: Context, output: OutputStream, mode: BackupMode = BackupMode.FULL): io.github.mangi.eta.data.repository.EtaBackupSummary {
++        val root = File(context.cacheDir, "gatta_core_backup_export_${System.nanoTime()}")
++        val zipFile = File(context.cacheDir, "gatta_core_backup_${System.nanoTime()}.zip")
++        try {
++            require(root.mkdirs()) { "Unable to create backup staging directory" }
++            val registry = defaultRegistry()
++            val exported = mutableListOf<BackupSectionManifest>()
++            val omissions = mutableListOf<String>()
++            for (provider in registry.ordered()) {
++                if (mode !in provider.supportedModes) continue
++                val sectionDir = File(root, provider.id)
++                require(sectionDir.mkdirs())
++                if (!provider.exportableWithoutEncryption) {
++                    omissions += "${provider.id}:contains secrets; omitted because encrypted export is unavailable"
++                    continue
++                }
++                provider.omissionReason?.let { omissions += "${provider.id}:$it" }
++                provider.export(BackupExportContext(context, mode, includeSensitive = false), sectionDir)
++                val files = sectionDir.walkTopDown().filter { it.isFile }.map { file ->
++                    val path = root.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/')
++                    BackupFileManifest(BackupFiles.requireSafeRelativePath(path), file.length(), BackupFiles.sha256(file))
++                }.sortedBy { it.path }.toList()
++                if (files.isEmpty() && provider.required) throw GattaCoreBackupException("Required backup section is empty: ${provider.id}")
++                exported += BackupSectionManifest(provider.id, provider.schemaVersion, provider.dependencies.sorted(), provider.required, provider.sensitive, false, files)
++            }
++            val manifest = BackupManifest(
++                coreApi = 1,
++                appVersion = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "unknown" }.getOrDefault("unknown"),
++                createdAt = System.currentTimeMillis(),
++                mode = mode,
++                sections = exported,
++                omissions = omissions,
++            )
++            FileOutputStream(zipFile).use { raw ->
++                ZipOutputStream(raw).use { zip ->
++                zip.putNextEntry(ZipEntry("manifest.json"))
++                zip.write(json.encodeToString(BackupManifest.serializer(), manifest).toByteArray(Charsets.UTF_8))
++                zip.closeEntry()
++                var entries = 1
++                var total = 0L
++                exported.flatMap { it.files }.sortedBy { it.path }.forEach { fileManifest ->
++                    require(++entries <= BackupLimits.MAX_ENTRIES)
++                    val file = BackupFiles.resolveInside(root, fileManifest.path)
++                    require(file.length() == fileManifest.size && file.length() <= BackupLimits.MAX_ENTRY_BYTES)
++                    total += file.length()
++                    require(total <= BackupLimits.MAX_TOTAL_BYTES)
++                    zip.putNextEntry(ZipEntry(fileManifest.path))
++                    FileInputStream(file).use { it.copyTo(zip) }
++                    zip.closeEntry()
++                }
++                }
++                raw.fd.sync()
++            }
++            FileInputStream(zipFile).use { it.copyTo(output) }
++            output.flush()
++            return io.github.mangi.eta.data.repository.EtaBackupSummary(0, 0, 0, 0, 0)
++        } finally {
++            BackupFiles.deleteQuietly(root)
++            BackupFiles.deleteQuietly(zipFile)
++        }
++    }
++
++    suspend fun import(context: Context, input: InputStream): io.github.mangi.eta.data.repository.EtaBackupSummary {
++        val buffered = if (input is BufferedInputStream) input else BufferedInputStream(input)
++        buffered.mark(16)
++        val probe = ByteArray(16)
++        val probeLength = buffered.read(probe)
++        val first = probe.take(probeLength.coerceAtLeast(0)).firstOrNull { !it.toInt().toChar().isWhitespace() }
++        buffered.reset()
++        if (first?.toInt() == '{'.code) return io.github.mangi.eta.data.repository.EtaBackupRepository.import(context, buffered)
++        val root = File(context.cacheDir, "gatta_core_backup_import_${System.nanoTime()}")
++        try {
++            require(root.mkdirs())
++            extract(buffered, root)
++            val staged = stageAndValidate(root, context)
++            val manifest = staged.manifest
++            val registry = staged.registry
++            val plan = importPlan(manifest, registry)
++            require(plan.canCommit) { "Import plan contains unsafe conflicts or incompatible sections" }
++            val ordered = staged.ordered
++            val prepared = mutableListOf<PreparedBackupSection>()
++            try {
++                ordered.filter { provider ->
++                    plan.items.first { it.sectionId == provider.id }.disposition == ImportDisposition.RESTORE
++                }.forEach { provider ->
++                    val section = manifest.sections.first { it.id == provider.id }
++                    prepared += provider.prepareImport(context, root, section)
++                }
++                prepared.forEach { it.commit() }
++            } catch (failure: Throwable) {
++                prepared.asReversed().forEach { runCatching { it.rollback(failure) } }
++                throw failure
++            } finally {
++                prepared.forEach { runCatching { it.cleanup() } }
++            }
++            return io.github.mangi.eta.data.repository.EtaBackupSummary(0, 0, 0, 0, 0)
++        } finally {
++            BackupFiles.deleteQuietly(root)
++        }
++    }
++
++    suspend fun inspect(context: Context, input: InputStream): ImportPlan {
++        val buffered = if (input is BufferedInputStream) input else BufferedInputStream(input)
++        buffered.mark(16)
++        val probe = ByteArray(16)
++        val n = buffered.read(probe)
++        val first = probe.take(n.coerceAtLeast(0)).firstOrNull { !it.toInt().toChar().isWhitespace() }
++        buffered.reset()
++        if (first?.toInt() == '{'.code) {
++            val summary = io.github.mangi.eta.data.repository.EtaBackupRepository.inspect(context, buffered)
++            return ImportPlan(
++                legacy = true,
++                items = listOf(
++                    ImportPlanItem(
++                        "eta.legacy-data",
++                        ImportDisposition.RESTORE,
++                        "旧 Eta JSON：${summary.conversationCount} 个会话、${summary.messageCount} 条消息、${summary.characterCount} 个角色",
++                    )
++                ),
++            )
++        }
++        val root = File(context.cacheDir, "gatta_core_backup_plan_${System.nanoTime()}")
++        return try {
++            require(root.mkdirs())
++            extract(buffered, root)
++            val staged = stageAndValidate(root, context)
++            importPlan(staged.manifest, staged.registry)
++        } finally { BackupFiles.deleteQuietly(root) }
++    }
++
++    private data class StagedV2(
++        val root: File,
++        val manifest: BackupManifest,
++        val registry: BackupSectionRegistry,
++        val ordered: List<BackupSectionProvider>,
++    )
++
++    private suspend fun stageAndValidate(root: File, context: Context): StagedV2 {
++        val manifestFile = File(root, "manifest.json")
++        require(manifestFile.isFile && manifestFile.length() <= BackupLimits.MAX_MANIFEST_BYTES)
++        val manifest = json.decodeFromString<BackupManifest>(manifestFile.readText(Charsets.UTF_8))
++        require(manifest.format == BackupManifest.FORMAT && manifest.schemaVersion == BackupManifest.SCHEMA_VERSION)
++        require(manifest.sections.size <= BackupLimits.MAX_SECTIONS)
++        require(manifest.sections.map { it.id }.distinct().size == manifest.sections.size)
++        val declaredPaths = manifest.sections.flatMap { section ->
++            require(section.files.size <= BackupLimits.MAX_ENTRIES)
++            section.files.map { BackupFiles.requireSafeRelativePath(it.path) }
++        }
++        require(declaredPaths.distinct().size == declaredPaths.size)
++        val actual = root.walkTopDown().filter { it.isFile && it.name != "manifest.json" }
++            .map { root.toPath().relativize(it.toPath()).toString().replace(File.separatorChar, '/') }.toSet()
++        require(actual == declaredPaths.toSet()) { "ZIP payload does not match manifest" }
++        val registry = defaultRegistry()
++        val selected = manifest.sections.mapTo(linkedSetOf()) { it.id }
++        val ordered = registry.ordered(selected)
++        manifest.sections.forEach { section ->
++            section.files.forEach { file ->
++                require(SHA256_PATTERN.matches(file.sha256)) { "Invalid SHA-256 for ${file.path}" }
++                val path = BackupFiles.resolveInside(root, file.path)
++                require(path.isFile && path.length() == file.size && path.length() <= BackupLimits.MAX_ENTRY_BYTES)
++                require(BackupFiles.sha256(path) == file.sha256) { "SHA-256 mismatch for ${file.path}" }
++            }
++            val provider = registry.get(section.id) ?: if (section.required) error("Unknown required section: ${section.id}") else null
++            if (provider != null) {
++                require(section.schemaVersion <= provider.schemaVersion)
++                require(section.dependencies.toSet() == provider.dependencies) { "Section dependency mismatch: ${section.id}" }
++                provider.validate(context, root, section)
++            }
++        }
++        return StagedV2(root, manifest, registry, ordered)
++    }
++
++    private fun importPlan(manifest: BackupManifest, registry: BackupSectionRegistry): ImportPlan =
++        ImportPlan(false, manifest.sections.map { section ->
++            val provider = registry.get(section.id)
++            ImportPlanItem(section.id, when {
++                provider == null && section.required -> ImportDisposition.INCOMPATIBLE
++                provider == null -> ImportDisposition.SKIP
++                provider.requiresRelogin() -> ImportDisposition.RELOGIN_REQUIRED
++                else -> ImportDisposition.RESTORE
++            }, when {
++                section.id == "eta.legacy-data" -> "credential-free legacy data with pre-import recovery snapshot"
++                provider?.requiresRelogin() == true -> "metadata/credentials omitted; login required"
++                else -> "schema ${section.schemaVersion}"
++            })
++        })
++
++    private fun extract(input: InputStream, root: File) {
++        val total = longArrayOf(0L); val seen = mutableSetOf<String>(); var count = 0
++        ZipInputStream(input).use { zip ->
++            while (true) {
++                val entry = zip.nextEntry ?: break
++                require(++count <= BackupLimits.MAX_ENTRIES && !entry.isDirectory)
++                if (entry.compressedSize > 0 && entry.size > entry.compressedSize * 1000L) error("ZIP bomb compression ratio")
++                val path = BackupFiles.requireSafeRelativePath(entry.name)
++                require(seen.add(path)) { "Duplicate ZIP path: $path" }
++                val target = BackupFiles.resolveInside(root, path)
++                target.parentFile?.mkdirs()
++                FileOutputStream(target).use { out ->
++                    val bounded = CountingLimitedInput(zip, BackupLimits.MAX_ENTRY_BYTES, total)
++                    bounded.copyTo(out)
++                }
++                zip.closeEntry()
++            }
++        }
++    }
++
++    private fun defaultRegistry(): BackupSectionRegistry = BackupSectionRegistry().also {
++        it.register(LegacyEtaBackupSection())
++        it.register(GattaCoreFilesSection("gatta-core.extensions", "gatta-core/extensions"))
++        it.register(GattaCoreFilesSection("gatta-core.user-model", "gatta-core/user-model", personalSensitive = true, allowedRelative = { it == "profile.json" || it == "evidence.jsonl" || it == "checkpoint" }))
++        it.register(PermissionPreferencesSection())
++        it.register(MetadataOnlySection("gatta-core.mcp", "MCP repository path is not present in this build; omitted"))
++        it.register(MetadataOnlySection("gatta-core.provider-config", "Provider credentials/config are owned by Room and credential storage; omitted to avoid secret leakage"))
++        it.register(GattaCoreFilesSection("appearance.background", "background", personalSensitive = true))
++        it.register(SkillsBackupSection())
++        it.register(StructuredPreferencesSection(
++            id = "gatta.gifts",
++            prefsName = "gatta_gifts",
++            allowedKeys = setOf("proactive_enabled", "quiet_hours_enabled", "target_conversation_id", "roll_history"),
++            personalSensitive = true,
++        ))
++    }
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/GattaCoreFilesSection.kt b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/GattaCoreFilesSection.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/GattaCoreFilesSection.kt
+@@ -0,0 +1,33 @@
++package io.github.mangi.eta.data.repository.backup
++
++import android.content.Context
++import java.io.File
++
++internal class GattaCoreFilesSection(
++    override val id: String,
++    private val relativeRoot: String,
++    override val personalSensitive: Boolean = false,
++    override val dependencies: Set<String> = emptySet(),
++    private val allowedRelative: (String) -> Boolean = { true },
++) : BackupSectionProvider {
++    override val schemaVersion = 1
++    override val supportedModes = setOf(BackupMode.FULL, BackupMode.EXTENSIONS_ONLY, BackupMode.PERSONAL_DATA, BackupMode.SETTINGS_ONLY)
++    private fun path(context: Context): File = File(context.filesDir, relativeRoot)
++    override suspend fun estimateBytes(context: Context) = path(context).let { if (it.isFile) it.length() else it.walkTopDown().filter(File::isFile).sumOf(File::length) }
++    override suspend fun export(export: BackupExportContext, targetDirectory: File) {
++        val source = path(export.context)
++        if (source.isFile) BackupFiles.copyBounded(source, File(targetDirectory, source.name))
++        else if (source.isDirectory) source.walkTopDown().filter { it.isFile && !it.path.contains("/cache/") && !it.name.endsWith(".tmp") }.forEach {
++            val rel = source.toPath().relativize(it.toPath()).toString().replace(File.separatorChar, '/')
++            if (allowedRelative(rel)) BackupFiles.copyBounded(it, BackupFiles.resolveInside(targetDirectory, rel))
++        }
++    }
++    override suspend fun validate(context: Context, sourceDirectory: File, manifest: BackupSectionManifest) =
++        manifest.files.forEach {
++            val safe = BackupFiles.requireSafeRelativePath(it.path)
++            require(allowedRelative(safe.substringAfter("/")))
++        }
++    override suspend fun prepareImport(context: Context, sourceDirectory: File, manifest: BackupSectionManifest): PreparedBackupSection =
++        AtomicFileSection(id, { path(context) }, { path(context) }, personalSensitive, supportedModes, dependencies)
++            .prepareImport(context, sourceDirectory, manifest)
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/LegacyEtaBackupSection.kt b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/LegacyEtaBackupSection.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/LegacyEtaBackupSection.kt
+@@ -0,0 +1,60 @@
++package io.github.mangi.eta.data.repository.backup
++
++import android.content.Context
++import io.github.mangi.eta.data.repository.EtaBackupRepository
++import java.io.File
++import java.io.FileInputStream
++
++/**
++ * Carries the existing Eta JSON data inside Backup v2.
++ *
++ * The exported copy is credential-free. Import creates a private pre-import snapshot so a later
++ * section failure can restore the previous Eta data through the same proven legacy adapter.
++ */
++internal class LegacyEtaBackupSection : BackupSectionProvider {
++    override val id = "eta.legacy-data"
++    override val schemaVersion = 4
++    override val required = true
++    override val supportedModes = setOf(BackupMode.FULL, BackupMode.PERSONAL_DATA)
++
++    override suspend fun estimateBytes(context: Context) = 0L
++
++    override suspend fun export(export: BackupExportContext, targetDirectory: File) {
++        File(targetDirectory, "legacy.json").outputStream().use {
++            EtaBackupRepository.export(export.context, it, includeSecrets = false)
++        }
++    }
++
++    override suspend fun validate(context: Context, sourceDirectory: File, manifest: BackupSectionManifest) {
++        require(manifest.files.size == 1 && manifest.files[0].path.endsWith("/legacy.json"))
++        FileInputStream(BackupFiles.resolveInside(sourceDirectory, manifest.files.single().path)).use {
++            EtaBackupRepository.inspect(context, it)
++        }
++    }
++
++    override suspend fun prepareImport(
++        context: Context,
++        sourceDirectory: File,
++        manifest: BackupSectionManifest,
++    ): PreparedBackupSection {
++        val incoming = BackupFiles.resolveInside(sourceDirectory, manifest.files.single().path)
++        val snapshot = File(context.cacheDir, "legacy_eta_snapshot_${System.nanoTime()}.json")
++        snapshot.outputStream().use { EtaBackupRepository.export(context, it, includeSecrets = true) }
++        return object : PreparedBackupSection {
++            private var commitStarted = false
++            override suspend fun commit() {
++                commitStarted = true
++                FileInputStream(incoming).use { EtaBackupRepository.import(context, it) }
++            }
++            override suspend fun rollback(cause: Throwable) {
++                if (!commitStarted || !snapshot.isFile) return
++                FileInputStream(snapshot).use {
++                    EtaBackupRepository.import(context, it, forgetCredentials = { _ -> })
++                }
++            }
++            override suspend fun cleanup() {
++                snapshot.delete()
++            }
++        }
++    }
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/SkillsBackupSection.kt b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/SkillsBackupSection.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/SkillsBackupSection.kt
+@@ -0,0 +1,86 @@
++package io.github.mangi.eta.data.repository.backup
++
++import android.content.Context
++import java.io.File
++
++internal class SkillsBackupSection : BackupSectionProvider {
++    override val id = "skills.user"
++    override val schemaVersion = 1
++    override val supportedModes = setOf(BackupMode.FULL, BackupMode.EXTENSIONS_ONLY)
++    private val builtinIds = setOf("self-improving-agent", "skill-creator", "skill-installer")
++    private fun root(context: Context) = File(context.filesDir, "skills")
++    private fun user(id: String) = id !in builtinIds && id.matches(Regex("[a-zA-Z0-9._-]{1,128}"))
++    override suspend fun estimateBytes(context: Context) = root(context).walkTopDown().filter(File::isFile).sumOf(File::length)
++    override suspend fun export(export: BackupExportContext, targetDirectory: File) {
++        val source = root(export.context)
++        if (!source.isDirectory) return
++        source.listFiles().orEmpty().filter { it.isDirectory && user(it.name) }.forEach { skill ->
++            skill.walkTopDown().filter { file ->
++                file.isFile && !file.path.contains("/cache/") && !file.path.contains("/scripts/") &&
++                    !file.path.contains("/evals/") && !file.name.endsWith(".log") &&
++                    file.extension.lowercase() in setOf("md", "json", "txt", "yaml", "yml")
++            }.forEach { file ->
++                val rel = source.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/')
++                BackupFiles.copyBounded(file, BackupFiles.resolveInside(targetDirectory, rel))
++            }
++        }
++    }
++    override suspend fun validate(context: Context, sourceDirectory: File, manifest: BackupSectionManifest) {
++        manifest.files.forEach {
++            val path = BackupFiles.requireSafeRelativePath(it.path)
++            val skillId = path.substringBefore('/')
++            require(user(skillId)) { "builtin or unsafe skill id" }
++        }
++    }
++    override suspend fun prepareImport(context: Context, sourceDirectory: File, manifest: BackupSectionManifest): PreparedBackupSection {
++        val skillsRoot = root(context).canonicalFile
++        val stagedRoot = File(context.cacheDir, "backup_skills_${System.nanoTime()}").canonicalFile
++        manifest.files.forEach { item ->
++            val rel = item.path.substringAfter('/')
++            BackupFiles.copyBounded(BackupFiles.resolveInside(sourceDirectory, item.path), BackupFiles.resolveInside(stagedRoot, item.path))
++        }
++        return object : PreparedBackupSection {
++            private val snapshots = mutableMapOf<String, File>()
++            private val installed = mutableSetOf<String>()
++            private var committed = false
++            private var rollbackAttempted = false
++            override suspend fun commit() {
++                try {
++                    stagedRoot.listFiles().orEmpty().filter { it.isDirectory && user(it.name) }.forEach { staged ->
++                        val target = File(skillsRoot, staged.name).canonicalFile
++                        require(target.parentFile == skillsRoot)
++                        if (target.exists()) {
++                            val snapshot = File(context.cacheDir, "backup_skill_snapshot_${staged.name}_${System.nanoTime()}")
++                            require(target.renameTo(snapshot))
++                            snapshots[staged.name] = snapshot
++                        }
++                        require(staged.renameTo(target)) { "unable to install user skill ${staged.name}" }
++                        installed += staged.name
++                    }
++                    committed = true
++                } catch (failure: Throwable) {
++                    installed.forEach { id -> File(skillsRoot, id).deleteRecursively() }
++                    snapshots.forEach { (id, snapshot) -> snapshot.renameTo(File(skillsRoot, id)) }
++                    throw failure
++                }
++            }
++            override suspend fun rollback(cause: Throwable) {
++                if (!committed) return
++                rollbackAttempted = true
++                // Remove every directory installed by this restore, including previously absent skills.
++                installed.forEach { id ->
++                    val target = File(skillsRoot, id)
++                    if (target.exists()) require(target.deleteRecursively())
++                }
++                snapshots.forEach { (id, snapshot) ->
++                    require(snapshot.renameTo(File(skillsRoot, id))) { "unable to rollback user skill $id" }
++                }
++                committed = false
++            }
++            override suspend fun cleanup() {
++                if (committed && !rollbackAttempted) snapshots.values.forEach(File::deleteRecursively)
++                stagedRoot.deleteRecursively()
++            }
++        }
++    }
++}
+diff --git a/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/StructuredPreferencesSection.kt b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/StructuredPreferencesSection.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/kotlin/io/github/mangi/eta/data/repository/backup/StructuredPreferencesSection.kt
+@@ -0,0 +1,106 @@
++package io.github.mangi.eta.data.repository.backup
++
++import android.content.Context
++import android.content.SharedPreferences
++import java.io.File
++import kotlinx.serialization.json.Json
++import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.JsonPrimitive
++import kotlinx.serialization.json.JsonArray
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.jsonPrimitive
++
++/** Explicit-key SharedPreferences adapter. Unknown keys are never exported or restored. */
++internal open class StructuredPreferencesSection(
++    override val id: String,
++    private val prefsName: String,
++    private val allowedKeys: Set<String>,
++    private val allowedPrefixes: Set<String> = emptySet(),
++    override val personalSensitive: Boolean = false,
++    override val dependencies: Set<String> = emptySet(),
++) : BackupSectionProvider {
++    override val schemaVersion = 1
++    override val supportedModes = setOf(BackupMode.FULL, BackupMode.SETTINGS_ONLY, BackupMode.PERSONAL_DATA)
++    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = false }
++    private fun prefs(context: Context): SharedPreferences = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
++    private fun allowed(key: String) = key in allowedKeys || allowedPrefixes.any(key::startsWith)
++    override suspend fun estimateBytes(context: Context) = prefs(context).all.filterKeys(::allowed).toString().length.toLong()
++    override suspend fun export(export: BackupExportContext, targetDirectory: File) {
++        val values = prefs(export.context).all.filterKeys(::allowed).mapValues { (_, value) ->
++            when (value) {
++                is Boolean -> JsonPrimitive(value)
++                is Int -> JsonPrimitive(value)
++                is Long -> JsonPrimitive(value)
++                is Float -> JsonPrimitive(value)
++                is String -> JsonPrimitive(value)
++                is Set<*> -> JsonArray(value.filterIsInstance<String>().sorted().map { JsonPrimitive(it) })
++                else -> null
++            }
++        }.filterValues { it != null }.mapValues { it.value!! }
++        File(targetDirectory, "values.json").writeText(JsonObject(values).toString(), Charsets.UTF_8)
++    }
++    override suspend fun validate(context: Context, sourceDirectory: File, manifest: BackupSectionManifest) {
++        require(manifest.files.size == 1 && manifest.files.single().path.endsWith("/values.json"))
++        val obj = Json.parseToJsonElement(BackupFiles.resolveInside(sourceDirectory, manifest.files.single().path).readText()).jsonObject
++        require(obj.keys.all(::allowed))
++    }
++    override suspend fun prepareImport(context: Context, sourceDirectory: File, manifest: BackupSectionManifest): PreparedBackupSection {
++        val file = BackupFiles.resolveInside(sourceDirectory, manifest.files.single().path)
++        val target = prefs(context)
++        val old = target.all.filterKeys(::allowed)
++        val values = Json.parseToJsonElement(file.readText()).jsonObject
++        return object : PreparedBackupSection {
++            var committed = false
++            override suspend fun commit() {
++                val edit = target.edit()
++                target.all.keys.filter(::allowed).forEach(edit::remove)
++                values.forEach { (key, value) ->
++                    when (value) {
++                        is JsonArray -> edit.putStringSet(key, value.map { it.jsonPrimitive.content }.toSet())
++                        is JsonPrimitive -> when {
++                            value.isString -> edit.putString(key, value.content)
++                            value.content == "true" || value.content == "false" -> edit.putBoolean(key, value.content.toBoolean())
++                            value.content.toLongOrNull() != null -> edit.putLong(key, value.content.toLong())
++                            else -> error("unsupported preference value")
++                        }
++                        else -> error("unsupported preference value")
++                    }
++                }
++                require(edit.commit())
++                committed = true
++            }
++            override suspend fun rollback(cause: Throwable) {
++                if (!committed) return
++                val edit = target.edit(); target.all.keys.filter(::allowed).forEach(edit::remove)
++                old.forEach { (key, value) -> when (value) {
++                    is Boolean -> edit.putBoolean(key, value); is Int -> edit.putInt(key, value)
++                    is Long -> edit.putLong(key, value); is Float -> edit.putFloat(key, value)
++                    is String -> edit.putString(key, value); is Set<*> -> edit.putStringSet(key, value.filterIsInstance<String>().toSet())
++                } }; edit.commit()
++            }
++        }
++    }
++}
++
++internal class PermissionPreferencesSection : StructuredPreferencesSection(
++    id = "gatta-core.permissions",
++    prefsName = "gatta_core_permissions",
++    allowedKeys = setOf("audit:last_time", "audit:last_action", "audit:last_extension", "audit:last_capability", "audit:last_permissions", "audit:last_granted"),
++    allowedPrefixes = setOf("grant:"),
++    personalSensitive = true,
++)
++
++internal class MetadataOnlySection(
++    override val id: String,
++    private val reason: String,
++) : BackupSectionProvider {
++    override val schemaVersion = 1
++    override val supportedModes = BackupMode.entries.toSet()
++    override val exportableWithoutEncryption = true
++    override val omissionReason: String get() = reason
++    override suspend fun estimateBytes(context: Context) = 0L
++    override suspend fun export(export: BackupExportContext, targetDirectory: File) = Unit
++    override suspend fun validate(context: Context, sourceDirectory: File, manifest: BackupSectionManifest) = require(manifest.files.isEmpty())
++    override suspend fun prepareImport(context: Context, sourceDirectory: File, manifest: BackupSectionManifest): PreparedBackupSection = error(reason)
++    override fun requiresRelogin() = true
++}
+diff --git a/app/src/test/kotlin/io/github/mangi/eta/data/repository/backup/BackupSafetyTest.kt b/app/src/test/kotlin/io/github/mangi/eta/data/repository/backup/BackupSafetyTest.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/test/kotlin/io/github/mangi/eta/data/repository/backup/BackupSafetyTest.kt
+@@ -0,0 +1,81 @@
++package io.github.mangi.eta.data.repository.backup
++
++import android.content.Context
++import java.io.File
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class BackupSafetyTest {
++    @Test
++    fun `safe paths accept nested files and reject traversal or control characters`() {
++        assertEquals("section/sub/file.json", BackupFiles.requireSafeRelativePath("section/sub/file.json"))
++        listOf(
++            "..\/secret",
++            "section\/..\/secret",
++            "\/absolute",
++            "C:drive\/file",
++            "section\\file",
++            "section\u0000file",
++            "section\nfile",
++            "section\/\/file",
++        ).forEach { path ->
++            assertFails { BackupFiles.requireSafeRelativePath(path) }
++        }
++    }
++
++    @Test
++    fun `registry orders dependencies deterministically and rejects cycles`() {
++        val registry = BackupSectionRegistry()
++        assertTrue(registry.register(FakeSection("z.child", setOf("a.parent"))))
++        assertTrue(registry.register(FakeSection("a.parent")))
++        assertFalse(registry.register(FakeSection("a.parent")))
++        assertEquals(listOf("a.parent", "z.child"), registry.ordered().map { it.id })
++
++        val cyclic = BackupSectionRegistry()
++        cyclic.register(FakeSection("a", setOf("b")))
++        cyclic.register(FakeSection("b", setOf("a")))
++        assertFails { cyclic.ordered() }
++    }
++
++    @Test
++    fun `unknown optional sections may be skipped while required ones block import`() {
++        val safe = ImportPlan(
++            legacy = false,
++            items = listOf(
++                ImportPlanItem("known", ImportDisposition.RESTORE, "ok"),
++                ImportPlanItem("future.optional", ImportDisposition.SKIP, "unknown optional"),
++                ImportPlanItem("provider.metadata", ImportDisposition.RELOGIN_REQUIRED, "login"),
++            ),
++        )
++        assertTrue(safe.canCommit)
++        assertFalse(
++            safe.copy(items = safe.items + ImportPlanItem("future.required", ImportDisposition.INCOMPATIBLE, "unknown required")).canCommit,
++        )
++        assertFalse(
++            safe.copy(items = safe.items + ImportPlanItem("unsafe", ImportDisposition.CONFLICT, "conflict")).canCommit,
++        )
++    }
++
++    private fun assertFails(block: () -> Unit) {
++        var failed = false
++        try { block() } catch (_: IllegalArgumentException) { failed = true }
++        assertTrue(failed)
++    }
++
++    private class FakeSection(
++        override val id: String,
++        override val dependencies: Set<String> = emptySet(),
++    ) : BackupSectionProvider {
++        override val schemaVersion = 1
++        override suspend fun estimateBytes(context: Context) = 0L
++        override suspend fun export(export: BackupExportContext, targetDirectory: File) = Unit
++        override suspend fun validate(context: Context, sourceDirectory: File, manifest: BackupSectionManifest) = Unit
++        override suspend fun prepareImport(
++            context: Context,
++            sourceDirectory: File,
++            manifest: BackupSectionManifest,
++        ): PreparedBackupSection = error("not used")
++    }
++}
+diff --git a/app/src/test/kotlin/io/github/mangi/eta/data/repository/backup/GattaCoreBackupValidationTest.kt b/app/src/test/kotlin/io/github/mangi/eta/data/repository/backup/GattaCoreBackupValidationTest.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/test/kotlin/io/github/mangi/eta/data/repository/backup/GattaCoreBackupValidationTest.kt
+@@ -0,0 +1,150 @@
++package io.github.mangi.eta.data.repository.backup
++
++import android.app.Application
++import java.io.ByteArrayInputStream
++import java.io.ByteArrayOutputStream
++import java.security.MessageDigest
++import java.util.zip.ZipEntry
++import java.util.zip.ZipOutputStream
++import kotlinx.coroutines.runBlocking
++import kotlinx.serialization.json.Json
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.RuntimeEnvironment
++import org.robolectric.annotation.Config
++
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [33], application = Application::class)
++class GattaCoreBackupValidationTest {
++    private val context get() = RuntimeEnvironment.getApplication()
++    private val json = Json { encodeDefaults = true; explicitNulls = false }
++
++    @Test
++    fun `unknown optional section is validated then safely skipped`() = runBlocking {
++        val data = "future".toByteArray()
++        val section = BackupSectionManifest(
++            id = "future.optional",
++            schemaVersion = 1,
++            required = false,
++            sensitive = false,
++            files = listOf(BackupFileManifest("future.optional/data.txt", data.size.toLong(), sha256(data))),
++        )
++        val plan = GattaCoreBackupRepository.inspect(context, archive(listOf(section), mapOf(section.files.single().path to data)))
++        assertTrue(plan.canCommit)
++        assertEquals(ImportDisposition.SKIP, plan.items.single().disposition)
++    }
++
++    @Test
++    fun `hash mismatch is rejected even for an unknown optional section`() {
++        val data = "tampered".toByteArray()
++        val section = BackupSectionManifest(
++            id = "future.optional",
++            schemaVersion = 1,
++            required = false,
++            sensitive = false,
++            files = listOf(BackupFileManifest("future.optional/data.txt", data.size.toLong(), "0".repeat(64))),
++        )
++        assertFails {
++            runBlocking {
++                GattaCoreBackupRepository.inspect(context, archive(listOf(section), mapOf(section.files.single().path to data)))
++            }
++        }
++    }
++
++    @Test
++    fun `payload not declared by manifest is rejected`() {
++        assertFails {
++            runBlocking {
++                GattaCoreBackupRepository.inspect(
++                    context,
++                    archive(emptyList(), mapOf("unexpected/data.txt" to "x".toByteArray())),
++                )
++            }
++        }
++    }
++
++
++    @Test
++    fun `duplicate manifest paths are rejected`() {
++        val data = "same".toByteArray()
++        val path = "future.optional/data.txt"
++        val sectionA = BackupSectionManifest(
++            id = "future.a",
++            schemaVersion = 1,
++            required = false,
++            sensitive = false,
++            files = listOf(BackupFileManifest(path, data.size.toLong(), sha256(data))),
++        )
++        val sectionB = BackupSectionManifest(
++            id = "future.b",
++            schemaVersion = 1,
++            required = false,
++            sensitive = false,
++            files = listOf(BackupFileManifest(path, data.size.toLong(), sha256(data))),
++        )
++        assertFails {
++            runBlocking {
++                GattaCoreBackupRepository.inspect(context, archive(listOf(sectionA, sectionB), mapOf(path to data)))
++            }
++        }
++    }
++
++    @Test
++    fun `bounded input rejects an entry after its byte limit`() {
++        val input = CountingLimitedInput(ByteArrayInputStream(byteArrayOf(1, 2, 3, 4)), 3, longArrayOf(0))
++        assertFails { input.readBytes() }
++    }
++
++    @Test
++    fun `zip traversal entry is rejected before extraction`() {
++        val bytes = ByteArrayOutputStream().also { output ->
++            ZipOutputStream(output).use { zip ->
++                zip.putNextEntry(ZipEntry("../escape"))
++                zip.write(byteArrayOf(1))
++                zip.closeEntry()
++            }
++        }.toByteArray()
++        assertFails {
++            runBlocking { GattaCoreBackupRepository.inspect(context, ByteArrayInputStream(bytes)) }
++        }
++    }
++
++    private fun archive(
++        sections: List<BackupSectionManifest>,
++        payloads: Map<String, ByteArray>,
++    ): ByteArrayInputStream {
++        val manifest = BackupManifest(
++            coreApi = 1,
++            appVersion = "test",
++            createdAt = 1L,
++            mode = BackupMode.FULL,
++            sections = sections,
++        )
++        val bytes = ByteArrayOutputStream().also { output ->
++            ZipOutputStream(output).use { zip ->
++                zip.putNextEntry(ZipEntry("manifest.json"))
++                zip.write(json.encodeToString(BackupManifest.serializer(), manifest).toByteArray())
++                zip.closeEntry()
++                payloads.forEach { (path, data) ->
++                    zip.putNextEntry(ZipEntry(path))
++                    zip.write(data)
++                    zip.closeEntry()
++                }
++            }
++        }.toByteArray()
++        return ByteArrayInputStream(bytes)
++    }
++
++    private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
++        .digest(bytes)
++        .joinToString("") { "%02x".format(it) }
++
++    private fun assertFails(block: () -> Unit) {
++        var failed = false
++        try { block() } catch (_: IllegalArgumentException) { failed = true }
++        assertTrue("operation must be rejected", failed)
++    }
++}

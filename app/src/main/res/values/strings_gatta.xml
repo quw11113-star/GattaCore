@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Gatta Core custom UI strings (English, v1.00) -->
+    <string name="gatta_common_back">Back</string>
+    <string name="gatta_common_next">Next</string>
+    <string name="gatta_common_close">Close</string>
+    <string name="gatta_common_skip">Skip</string>
+    <string name="gatta_common_later">Configure later</string>
+    <string name="gatta_common_show">Show</string>
+    <string name="gatta_common_hide">Hide</string>
+    <string name="gatta_timeline_round_placeholder">Round %1$d</string>
+    <string name="gatta_timeline_release_jump">Release to jump</string>
+    <string name="gatta_permission_request_shizuku">Request Shizuku authorization</string>
+    <string name="gatta_permission_reprobe_hint">After granting, tap &quot;Probe again&quot; above to refresh</string>
+    <string name="gatta_pc_saved">Saved</string>
+    <string name="gatta_pc_connecting">Connecting…</string>
+    <string name="gatta_pc_connected">Connected</string>
+    <string name="gatta_pc_exporting">Exporting…</string>
+    <string name="gatta_pc_export_ok">Exported %1$d files to %2$s. Copy the folder to your PC, then read README.txt or double-click the launcher.</string>
+    <string name="gatta_pc_downloading">正在下载…</string>
+    <string name="gatta_pc_download_ok">已下载到 %1$s</string>
+</resources>
