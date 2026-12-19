@@ -109,4 +109,99 @@ class SubagentTaskResultToolsTest {
             database.close()
         }
     }
+
+    @Test
+    fun listAndReadExposeStructuredProducedFiles() = runBlocking {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val database = Room.inMemoryDatabaseBuilder(context, GattaDatabase::class.java).build()
+        try {
+            val repository = SubagentTaskRepository(database.subagentTaskDao(), idFactory = { "task-files" })
+            val task = repository.create(
+                parentConversationKey = "conversation-files",
+                subagentType = "coder",
+                title = "generate report",
+                prompt = "write report",
+            )
+            repository.claim(task.id)
+            val composed = SubagentDelivery.compose(
+                "已生成分析报告。",
+                listOf(SubagentArtifact("/workspace/analysis.md", "write_file", "linux", "user", 512L)),
+            )
+            repository.complete(task.id, composed)
+
+            val listed = JSONObject(SubagentTaskResultTools.execute(
+                conversationKey = "conversation-files",
+                toolCall = AgentModelClient.ToolCall("list-call", SubagentTaskResultTools.LIST_NAME, "{}"),
+                repository = repository,
+            ).content)
+            val item = listed.getJSONArray("tasks").getJSONObject(0)
+            assertEquals(1, item.getInt("file_count"))
+            assertEquals("/workspace/analysis.md", item.getJSONArray("files").getString(0))
+            assertTrue(item.getBoolean("has_output"))
+
+            val read = JSONObject(SubagentTaskResultTools.execute(
+                conversationKey = "conversation-files",
+                toolCall = AgentModelClient.ToolCall(
+                    "read-call", SubagentTaskResultTools.READ_NAME,
+                    JSONObject().put("task_id", task.id).toString(),
+                ),
+                repository = repository,
+            ).content)
+            assertEquals(1, read.getInt("file_count"))
+            val fileObj = read.getJSONArray("files").getJSONObject(0)
+            assertEquals("/workspace/analysis.md", fileObj.getString("path"))
+            assertEquals("linux", fileObj.getString("environment"))
+            assertEquals(512L, fileObj.getLong("size_bytes"))
+            assertFalse(read.getBoolean("needs_parent_reply"))
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun listAndReadExposeParentQuestionFromAskParent() = runBlocking {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val database = Room.inMemoryDatabaseBuilder(context, GattaDatabase::class.java).build()
+        try {
+            val repository = SubagentTaskRepository(database.subagentTaskDao(), idFactory = { "task-ask" })
+            val task = repository.create(
+                parentConversationKey = "conversation-ask",
+                subagentType = "coder",
+                title = "clarify output format",
+                prompt = "export data",
+            )
+            repository.claim(task.id)
+            val question = SubagentParentQuestion(
+                question = "导出 CSV 还是 JSON？",
+                context = "数据共 1200 行",
+                options = listOf("JSON", "CSV"),
+                urgency = "blocking",
+            )
+            repository.complete(task.id, SubagentDelivery.compose("等待格式拍板。", emptyList(), question))
+
+            val listed = JSONObject(SubagentTaskResultTools.execute(
+                conversationKey = "conversation-ask",
+                toolCall = AgentModelClient.ToolCall("list-ask", SubagentTaskResultTools.LIST_NAME, "{}"),
+                repository = repository,
+            ).content)
+            val item = listed.getJSONArray("tasks").getJSONObject(0)
+            assertTrue(item.getBoolean("needs_parent_reply"))
+            assertEquals("导出 CSV 还是 JSON？", item.getJSONObject("parent_question").getString("question"))
+
+            val read = JSONObject(SubagentTaskResultTools.execute(
+                conversationKey = "conversation-ask",
+                toolCall = AgentModelClient.ToolCall(
+                    "read-ask",
+                    SubagentTaskResultTools.READ_NAME,
+                    JSONObject().put("task_id", task.id).toString(),
+                ),
+                repository = repository,
+            ).content)
+            assertTrue(read.getBoolean("needs_parent_reply"))
+            assertEquals("blocking", read.getJSONObject("parent_question").getString("urgency"))
+            assertEquals("导出 CSV 还是 JSON？", read.getJSONObject("parent_question").getString("question"))
+        } finally {
+            database.close()
+        }
+    }
 }

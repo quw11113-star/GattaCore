@@ -53,6 +53,9 @@ internal object Prefs {
         const val AGENT_TOOL_RESULT_PAGING_CAP = "agent_tool_result_paging_cap"
         const val AGENT_MAX_COMPLETED_TOOL_BATCHES = "agent_max_completed_tool_batches"
         const val AGENT_AUTO_COMPACTION_ENABLED = "agent_auto_compaction_enabled"
+        const val AGENT_HANDOFF_MODE = "agent_handoff_mode"
+        const val AGENT_HANDOFF_CLEAR_TOKENS = "agent_handoff_clear_tokens"
+        const val AGENT_HANDOFF_MAX_DEPTH = "agent_handoff_max_depth"
         const val AGENT_SUBAGENT_ENABLED = "agent_subagent_enabled"
         const val AGENT_PC_CONTROL_TOOLS = "agent_pc_control_tools"
         const val AGENT_EIGENFLUX_TOOLS = "agent_eigenflux_tools"
@@ -230,6 +233,29 @@ internal object Prefs {
         preferences?.let {
             runCatching { it.getInt(Keys.AGENT_MAX_COMPLETED_TOOL_BATCHES, 0) }.getOrDefault(0)
         }?.takeIf { it > 0 }
+
+    fun handoffMode(preferences: SharedPreferences? = localAgent): io.gatta.core.agent.handoff.HandoffMode {
+        val raw = runCatching {
+            preferences?.getString(Keys.AGENT_HANDOFF_MODE, io.gatta.core.agent.handoff.HandoffMode.AUTO.wireValue)
+        }.getOrNull()
+        return io.gatta.core.agent.handoff.HandoffMode.fromWireValue(raw)
+    }
+
+    fun setHandoffMode(mode: io.gatta.core.agent.handoff.HandoffMode, preferences: SharedPreferences? = localAgent) {
+        preferences?.edit()?.putString(Keys.AGENT_HANDOFF_MODE, mode.wireValue)?.apply()
+    }
+
+    /** 0 表示自动按 min(window * 0.45, 100_000) 计算。 */
+    fun handoffClearTokens(preferences: SharedPreferences? = localAgent): Int {
+        val raw = runCatching { preferences?.getInt(Keys.AGENT_HANDOFF_CLEAR_TOKENS, 0) }.getOrNull() ?: 0
+        return if (raw == 0 || raw in 20_000..400_000) raw else 0
+    }
+
+    /** 最大连续自动接力次数，默认 3，合法范围 1..5。 */
+    fun handoffMaxDepth(preferences: SharedPreferences? = localAgent): Int {
+        val raw = runCatching { preferences?.getInt(Keys.AGENT_HANDOFF_MAX_DEPTH, 3) }.getOrNull() ?: 3
+        return raw.coerceIn(1, 5)
+    }
 
     /**
      * Hook 进程读取开关配置的备用通道。

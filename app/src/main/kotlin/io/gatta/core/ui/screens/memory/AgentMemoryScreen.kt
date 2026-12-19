@@ -4,7 +4,9 @@ import io.gatta.core.AppStrings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
+import io.gatta.core.ui.components.InstrumentMotion
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -134,8 +136,8 @@ internal fun AgentMemoryScreen(
             // 键盘弹出时收起设置区，把有限高度全部让给正在编辑的文档。
             AnimatedVisibility(
                 visible = !imeVisible,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
+                enter = fadeIn(tween(180, easing = InstrumentMotion.Emphasized)) + expandVertically(tween(220, easing = InstrumentMotion.Emphasized)),
+                exit = fadeOut(tween(120, easing = InstrumentMotion.EmphasizedAccelerate)) + shrinkVertically(tween(180, easing = InstrumentMotion.EmphasizedAccelerate)),
             ) {
                 // 设置区封顶在屏幕高度的 42%：内容再多也自己滚，绝不挤掉下面的文档卡片。
                 // 之前这里不限高又不滚动，分层卡片一加就让 weight(1f) 的文档区被压成 0。
@@ -521,6 +523,7 @@ private fun MemoryModeSwitch(
             val selected = option == mode
             val background by animateColorAsState(
                 if (selected) colors.surface else colors.surfaceContainerHigh,
+                animationSpec = InstrumentMotion.soft(),
                 label = "memory_mode_tab",
             )
             Box(
@@ -553,8 +556,8 @@ private fun MemorySaveBar(
     val overLimit = state.draftBytes > state.maxBytes
     AnimatedVisibility(
         visible = !state.isLoading && (state.hasUnsavedChanges || state.isSaving),
-        enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
-        exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top),
+        enter = fadeIn(tween(180, easing = InstrumentMotion.Emphasized)) + expandVertically(tween(220, easing = InstrumentMotion.Emphasized), expandFrom = Alignment.Top),
+        exit = fadeOut(tween(120, easing = InstrumentMotion.EmphasizedAccelerate)) + shrinkVertically(tween(180, easing = InstrumentMotion.EmphasizedAccelerate), shrinkTowards = Alignment.Top),
     ) {
         Row(
             modifier = Modifier

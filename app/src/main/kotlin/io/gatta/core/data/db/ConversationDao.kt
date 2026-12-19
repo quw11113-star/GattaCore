@@ -31,10 +31,17 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
-            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id " +
+            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, " +
+            "parent_conversation_id, handoff_depth, handoff_brief_json " +
             "FROM conversations WHERE id = :conversationId"
     )
     suspend fun conversationMetadataRow(conversationId: String): ConversationMetadata?
+
+    @Query("SELECT parent_conversation_id FROM conversations WHERE id = :conversationId")
+    suspend fun parentConversationId(conversationId: String): String?
+
+    @Query("SELECT handoff_depth FROM conversations WHERE id = :conversationId")
+    suspend fun handoffDepth(conversationId: String): Int?
 
     @Transaction
     suspend fun conversation(conversationId: String): ConversationMetadata? =
@@ -42,7 +49,8 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
-            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id " +
+            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, " +
+            "parent_conversation_id, handoff_depth, handoff_brief_json " +
             "FROM conversations ORDER BY updated_at DESC"
     )
     suspend fun conversationMetadataRows(): List<ConversationMetadata>
@@ -52,7 +60,8 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
-            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id " +
+            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, " +
+            "parent_conversation_id, handoff_depth, handoff_brief_json " +
             "FROM conversations ORDER BY updated_at DESC LIMIT :limit OFFSET :offset"
     )
     suspend fun conversationMetadataPage(limit: Int, offset: Int): List<ConversationMetadata>

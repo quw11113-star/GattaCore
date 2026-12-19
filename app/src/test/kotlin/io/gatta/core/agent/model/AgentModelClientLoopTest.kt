@@ -456,7 +456,7 @@ class AgentModelClientLoopTest {
             firstResponse,
             assistant(content = "recovered", finishReason = "stop"),
         )
-        val executed = mutableListOf<Pair<String, String>>()
+        val executed = java.util.Collections.synchronizedList(mutableListOf<Pair<String, String>>())
 
         AgentModelClient.complete(
             config = modelConfig(),
@@ -468,12 +468,13 @@ class AgentModelClientLoopTest {
             provider = provider,
         )
 
+        assertEquals(2, executed.size)
         assertEquals(
-            listOf(
+            setOf(
                 "duplicate" to "get_current_context",
                 "duplicate_1" to "get_current_context",
             ),
-            executed,
+            executed.toSet(),
         )
         val secondRequest = provider.requests[1]
         assertEquals(
@@ -1055,8 +1056,11 @@ class AgentModelClientLoopTest {
         )
         assertEquals("done", loop.run().content)
         val request = provider.requests.last()
-        assertTrue(request.getJSONObject(0).getString("content").contains("上次确认的阶段"))
-        assertEquals("system", request.getJSONObject(0).getString("role"))
+        val trailing = request.getJSONObject(request.length() - 1)
+        assertEquals("tool", trailing.getString("role"))
+        val trailingJson = JSONObject(trailing.getString("content"))
+        assertTrue(trailingJson.optString("_gatta_runtime_hint").contains("上次确认的阶段"))
+        assertFalse(request.getJSONObject(0).getString("content").contains("上次确认的阶段"))
         assertEquals(1, (0 until request.length()).count { request.getJSONObject(it).optString("role") == "user" })
         assertEquals(listOf("assistant", "tool"), request.roleSuffix(2))
         assertFalse(transcript.toString().contains("上次确认的阶段"))

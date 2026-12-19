@@ -9,8 +9,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,8 +35,10 @@ import io.gatta.core.agent.skill.SkillIndexEntry
 import io.gatta.core.agent.skill.SkillRuntime
 import io.gatta.core.agent.skill.SkillScopeStore
 import io.gatta.core.data.db.GattaDatabase
+import io.gatta.core.ui.components.LocalInstrumentPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.Icon
 
 /**
  * 「按会话开关 Skills」。
@@ -96,9 +104,12 @@ internal fun SkillScopePanel(modifier: Modifier = Modifier) {
                     .padding(vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BasicText(
-                    text = if (active) "●" else "○",
-                    style = TextStyle(fontSize = 11.sp),
+                val palette = LocalInstrumentPalette.current
+                Icon(
+                    imageVector = if (active) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = if (active) palette.accent else palette.textMuted,
                 )
                 Spacer(Modifier.width(8.dp))
                 BasicText(
@@ -143,12 +154,12 @@ internal fun SkillScopePanel(modifier: Modifier = Modifier) {
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BasicText(
-                    text = if (enabled) "✓" else "✗",
-                    style = TextStyle(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
+                val palette = LocalInstrumentPalette.current
+                Icon(
+                    imageVector = if (enabled) Icons.Rounded.Check else Icons.Rounded.Close,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = if (enabled) palette.ok else palette.textMuted,
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.fillMaxWidth()) {

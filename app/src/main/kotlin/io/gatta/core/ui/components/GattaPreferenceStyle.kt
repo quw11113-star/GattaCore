@@ -17,7 +17,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -86,10 +88,10 @@ internal fun GattaPreferenceGroup(
 internal fun GattaPreferenceGroupTitle(text: String, modifier: Modifier = Modifier) {
     val palette = LocalInstrumentPalette.current
     Text(
-        text = text.uppercase(),
+        text = text,
         style = InstrumentType.sectionHeader,
         color = palette.textMuted,
-        modifier = modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 7.dp),
+        modifier = modifier.padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 7.dp),
     )
 }
 
@@ -105,12 +107,17 @@ internal fun GattaPreferenceIcon(
         Icons.Rounded.Extension, Icons.Rounded.TheaterComedy, Icons.AutoMirrored.Rounded.MenuBook -> 15.dp
         else -> 16.dp
     }
+    val shape = RoundedCornerShape(9.dp)
     Box(
         modifier = modifier
             .size(GattaPreferenceDefaults.IconSize)
-            .clip(RoundedCornerShape(8.dp))
-            .background(palette.code)
-            .border(0.5.dp, palette.lineSubtle, RoundedCornerShape(8.dp)),
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(palette.elevatedTop.takeOrElse { palette.elevated }, palette.surface),
+                ),
+            )
+            .border(0.5.dp, Brush.verticalGradient(listOf(palette.highlight, palette.lineSubtle)), shape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -130,12 +137,17 @@ internal fun GattaPreferenceIcon(
     enabled: Boolean = true,
 ) {
     val palette = LocalInstrumentPalette.current
+    val shape = RoundedCornerShape(9.dp)
     Box(
         modifier = modifier
             .size(GattaPreferenceDefaults.IconSize)
-            .clip(RoundedCornerShape(8.dp))
-            .background(palette.code)
-            .border(0.5.dp, palette.lineSubtle, RoundedCornerShape(8.dp)),
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(palette.elevatedTop.takeOrElse { palette.elevated }, palette.surface),
+                ),
+            )
+            .border(0.5.dp, Brush.verticalGradient(listOf(palette.highlight, palette.lineSubtle)), shape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(

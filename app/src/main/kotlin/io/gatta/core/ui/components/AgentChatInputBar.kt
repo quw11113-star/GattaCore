@@ -148,9 +148,6 @@ internal fun AgentChatInputBar(
     onCancelMessageEdit: () -> Unit,
     onQuickPrompt: (String) -> Unit = {},
     suggestions: List<String> = emptyList(),
-    /** 渗透模式：带漏洞库时为 true，芯片高亮并可切换到普通模式。 */
-    penetrationMode: Boolean = false,
-    onPenetrationModeChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val chatUiTokens = LocalChatUiTokens.current
@@ -203,51 +200,6 @@ internal fun AgentChatInputBar(
     Column(
         modifier = modifier.fillMaxWidth(),
     ) {
-        AnimatedVisibility(
-            visible = false,
-            enter = fadeIn(tween(200)),
-        ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 2.dp, end = 2.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-                Box(
-                    modifier = Modifier
-                        .squircleSurface(
-                            color = if (penetrationMode) {
-                                MiuixTheme.colorScheme.primary.copy(alpha = 0.18f)
-                            } else {
-                                frost.pillFill.copy(alpha = if (frost.isDark) 0.55f else 0.92f)
-                            },
-                            cornerRadius = 999.dp,
-                        )
-                        .squircleBorder(
-                            width = if (penetrationMode) 1.dp else 0.5.dp,
-                            color = if (penetrationMode) {
-                                MiuixTheme.colorScheme.primary
-                            } else {
-                                chatUiTokens.glassBorder.copy(alpha = 0.72f)
-                            },
-                            cornerRadius = 999.dp,
-                        )
-                        .clickable { onPenetrationModeChange(!penetrationMode) }
-                        .padding(horizontal = 11.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = if (penetrationMode) AppStrings.get(R.string.acib_000) else AppStrings.get(R.string.acib_001),
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = if (penetrationMode) {
-                            MiuixTheme.colorScheme.primary
-                        } else {
-                            MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        },
-                        maxLines = 1,
-                    )
-                }
-        }
-        }
         AnimatedVisibility(
             visible = quickPrompts.isNotEmpty() &&
                 textFieldState.text.isBlank() &&

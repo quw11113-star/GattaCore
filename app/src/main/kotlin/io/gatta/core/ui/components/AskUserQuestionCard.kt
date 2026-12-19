@@ -25,7 +25,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.runtime.Composable
+import top.yukonga.miuix.kmp.basic.Icon
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,11 +60,11 @@ internal fun AskUserQuestionCard(
     AnimatedVisibility(
         visible = pending != null,
         modifier = modifier,
-        enter = fadeIn(tween(220)) + slideInVertically(tween(420)) { it / 3 },
-        exit = fadeOut(tween(160)) + slideOutVertically(tween(320)) { it / 3 },
+        enter = fadeIn(tween(220, easing = InstrumentMotion.Emphasized)) + slideInVertically(InstrumentMotion.soft()) { it / 3 },
+        exit = fadeOut(tween(160, easing = InstrumentMotion.EmphasizedAccelerate)) + slideOutVertically(tween(220, easing = InstrumentMotion.EmphasizedAccelerate)) { it / 3 },
     ) {
         val card = pending ?: return@AnimatedVisibility
-        val frost = rememberFrostPalette()
+        val palette = LocalInstrumentPalette.current
         val question = state.question ?: return@AnimatedVisibility
         var draft by remember(card.requestId, state.currentIndex) {
             mutableStateOf(state.noteOf(state.currentIndex))
@@ -68,8 +74,10 @@ internal fun AskUserQuestionCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp)
-                .clip(RoundedCornerShape(26.dp))
-                .background(frost.overlayFill)
+                .instrumentSurface(
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = InstrumentElevation.Overlay,
+                )
                 .padding(vertical = 4.dp),
         ) {
             AskCardHeader(state)
@@ -91,7 +99,7 @@ internal fun AskUserQuestionCard(
                                         .fillMaxWidth()
                                         .padding(horizontal = 20.dp)
                                         .height(1.dp)
-                                        .background(frost.scrimOnBase(0.065f)),
+                                        .background(palette.lineSubtle),
                                 )
                             }
                             Row(
@@ -172,7 +180,7 @@ private fun AskCardHeader(state: AskCardState) {
             .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PageArrow(enabled = !state.isFirst, label = "‹") {
+        PageArrow(enabled = !state.isFirst, isNext = false) {
             AskUserQuestionHub.updateCard { it.copy(currentIndex = it.currentIndex - 1) }
         }
         Text(
@@ -180,7 +188,7 @@ private fun AskCardHeader(state: AskCardState) {
             style = MiuixTheme.textStyles.footnote2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
-        PageArrow(enabled = !state.isLast, label = "›") {
+        PageArrow(enabled = !state.isLast, isNext = true) {
             AskUserQuestionHub.updateCard { it.copy(currentIndex = it.currentIndex + 1) }
         }
         Spacer(Modifier.weight(1f))
@@ -226,16 +234,9 @@ private fun AskCardInput(
     onDraftChange: (String) -> Unit,
     onSubmit: () -> Unit,
 ) {
-    val frost = rememberFrostPalette()
-    // 发送按钮的配色是「实心底 + 深色箭头」，深色模式下白底深箭头。
-    // 浅色模式下底色已经近白，白底实心圆直接消失 —— 翻成深底浅箭头。
-    // __ASKCARD_THEME_FIX__
-    val sendFill = if (canSend) {
-        if (frost.isDark) Color.White else MiuixTheme.colorScheme.onSurface
-    } else {
-        frost.scrimOnBase(0.24f)
-    }
-    val sendGlyph = if (frost.isDark) Color(0xFF14141A) else MiuixTheme.colorScheme.surface
+    val palette = LocalInstrumentPalette.current
+    val sendFill = if (canSend) palette.accent else palette.surface
+    val sendGlyph = if (canSend) Color.White else palette.textMuted
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -246,23 +247,23 @@ private fun AskCardInput(
             modifier = Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(14.dp))
-                .background(frost.scrimOnBase(0.05f))
+                .background(palette.code)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             if (draft.isBlank()) {
                 Text(
                     text = AppStrings.get(R.string.auqc_001),
                     style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    color = palette.textMuted,
                 )
             }
             BasicTextField(
                 value = draft,
                 onValueChange = onDraftChange,
                 textStyle = MiuixTheme.textStyles.footnote1.copy(
-                    color = MiuixTheme.colorScheme.onSurface,
+                    color = palette.textPrimary,
                 ),
-                cursorBrush = SolidColor(MiuixTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(palette.accent),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -275,13 +276,19 @@ private fun AskCardInput(
                 .clickable(enabled = canSend, onClick = onSubmit),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text = "→", fontSize = 17.sp, color = sendGlyph)
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = stringResource(R.string.chat_send),
+                modifier = Modifier.size(17.dp),
+                tint = sendGlyph,
+            )
         }
     }
 }
 
 @Composable
-private fun PageArrow(enabled: Boolean, label: String, onClick: () -> Unit) {
+private fun PageArrow(enabled: Boolean, isNext: Boolean, onClick: () -> Unit) {
+    val palette = LocalInstrumentPalette.current
     Box(
         modifier = Modifier
             .size(28.dp)
@@ -289,30 +296,27 @@ private fun PageArrow(enabled: Boolean, label: String, onClick: () -> Unit) {
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            fontSize = 17.sp,
-            color = if (enabled) {
-                MiuixTheme.colorScheme.onSurface
-            } else {
-                MiuixTheme.colorScheme.onSurface.copy(alpha = 0.25f)
-            },
+        Icon(
+            imageVector = if (isNext) Icons.Rounded.ChevronRight else Icons.Rounded.ChevronLeft,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = if (enabled) palette.textPrimary else palette.textMuted.copy(alpha = 0.4f),
         )
     }
 }
 
 @Composable
 private fun OptionBadge(index: Int, picked: Boolean) {
-    val frost = rememberFrostPalette()
+    val palette = LocalInstrumentPalette.current
     Box(
         modifier = Modifier
             .size(27.dp)
             .clip(CircleShape)
             .background(
                 if (picked) {
-                    Brush.linearGradient(listOf(Color(0xFF7C8CFF), Color(0xFFB06CFF)))
+                    SolidColor(palette.accent)
                 } else {
-                    SolidColor(frost.scrimOnBase(0.06f))
+                    SolidColor(palette.code)
                 },
             ),
         contentAlignment = Alignment.Center,
@@ -320,7 +324,7 @@ private fun OptionBadge(index: Int, picked: Boolean) {
         Text(
             text = index.toString(),
             fontSize = 12.sp,
-            color = if (picked) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            color = if (picked) Color.White else palette.textSecondary,
         )
     }
 }

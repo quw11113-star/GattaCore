@@ -52,9 +52,10 @@ internal object AgentGoalStore {
         val active: Boolean = false,
         val rounds: Int = 0,
         val editing: Boolean = false,
+        val statusText: String = "",
     ) {
         fun start(): Goal = copy(active = true, rounds = 1, editing = false)
-        fun stop(): Goal = copy(active = false)
+        fun stop(): Goal = copy(active = false, statusText = "")
         fun nextRound(): Goal = copy(rounds = rounds + 1)
 
         companion object {
@@ -97,22 +98,6 @@ internal fun AgentGoalBar(
     val colors = MiuixTheme.colorScheme
     val frost = rememberFrostPalette()
     val goal = AgentGoalStore.get(conversationId)
-
-    // 一轮结束后自动续推：只在当前会话、目标激活、未在生成时触发。
-    LaunchedEffect(conversationId, isStreaming, goal.active) {
-        if (conversationId == null) return@LaunchedEffect
-        if (!goal.active || isStreaming) return@LaunchedEffect
-        if (goal.rounds >= AgentGoalStore.Goal.MAX_ROUNDS) {
-            AgentGoalStore.update(conversationId) { it.stop() }
-            return@LaunchedEffect
-        }
-        kotlinx.coroutines.delay(1500L)
-        val latest = AgentGoalStore.get(conversationId)
-        if (!latest.active || isStreaming) return@LaunchedEffect
-        if (latest.rounds >= AgentGoalStore.Goal.MAX_ROUNDS) return@LaunchedEffect
-        AgentGoalStore.update(conversationId) { it.nextRound() }
-        onAdvance(goalPrompt(latest.text, latest.rounds + 1))
-    }
 
     if (goal.editing) {
         Column(
@@ -162,9 +147,9 @@ internal fun AgentGoalBar(
                         .background(colors.primary)
                         .clickable {
                             val text = AgentGoalStore.get(conversationId).text
-                            if (text.isNotBlank()) {
-                                AgentGoalStore.update(conversationId) { it.start() }
-                                onAdvance(goalPrompt(text, 1))
+                            val cid = conversationId
+                            if (text.isNotBlank() && !cid.isNullOrBlank()) {
+                                io.gatta.core.agent.taskqueue.LongTaskOrchestrator.startGoal(cid, text)
                             }
                         }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -226,10 +211,10 @@ internal fun AgentGoalBar(
             )
             if (goal.active) {
                 Text(
-                    text = if (goal.rounds <= 1) {
-                        AppStrings.get(R.string.agb_005)
-                    } else {
-                        AppStrings.get(R.string.agb_006, goal.rounds)
+                    text = when {
+                        goal.statusText.isNotBlank() -> goal.statusText
+                        goal.rounds <= 1 -> AppStrings.get(R.string.agb_005)
+                        else -> AppStrings.get(R.string.agb_006, goal.rounds)
                     },
                     style = MiuixTheme.textStyles.footnote2,
                     color = colors.onSurfaceVariantSummary,
@@ -244,12 +229,14 @@ internal fun AgentGoalBar(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable {
+                        val cid = conversationId ?: return@clickable
                         if (goal.active) {
-                            AgentGoalStore.update(conversationId) { it.stop() }
+                            io.gatta.core.agent.taskqueue.LongTaskOrchestrator.stopGoal(cid)
                         } else {
-                            val text = AgentGoalStore.get(conversationId).text
-                            AgentGoalStore.update(conversationId) { it.start() }
-                            onAdvance(goalPrompt(text, 1))
+                            val text = AgentGoalStore.get(cid).text
+                            if (text.isNotBlank()) {
+                                io.gatta.core.agent.taskqueue.LongTaskOrchestrator.startGoal(cid, text)
+                            }
                         }
                     }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -260,24 +247,12 @@ internal fun AgentGoalBar(
                 color = colors.onSurfaceVariantSummary,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .clickable { AgentGoalStore.clear(conversationId) }
+                    .clickable {
+                        val cid = conversationId ?: return@clickable
+                        io.gatta.core.agent.taskqueue.LongTaskOrchestrator.clearGoal(cid)
+                    }
                     .padding(horizontal = 6.dp, vertical = 4.dp),
             )
         }
     }
-}
-
-/** 每轮发给模型的目标说明。 */
-private fun goalPrompt(goal: String, round: Int): String = buildString {
-    append(AppStrings.get(R.string.agb_009)).append(goal).append("\n\n")
-    append(AppStrings.get(R.string.agb_010)).append(round).append(AppStrings.get(R.string.agb_011))
-    append(AppStrings.get(R.string.agb_012))
-    append(AppStrings.get(R.string.agb_013))
-    append(AppStrings.get(R.string.agb_014))
-    append(AppStrings.get(R.string.agb_015))
-    append(AppStrings.get(R.string.agb_016))
-    append(AppStrings.get(R.string.agb_017))
-    append(AppStrings.get(R.string.agb_018))
-    append(AppStrings.get(R.string.agb_019))
-    append(AppStrings.get(R.string.agb_020))
 }

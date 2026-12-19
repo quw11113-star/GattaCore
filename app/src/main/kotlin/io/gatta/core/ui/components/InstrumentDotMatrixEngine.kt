@@ -391,12 +391,15 @@ internal fun LiveDotMatrixCore(
     val scope = rememberCoroutineScope()
     var pulseProgress by remember { mutableFloatStateOf(-1f) }
 
+    val boxCorner = if (canvasSize <= 30.dp) 9.dp else 10.dp
+    val innerPad = if (canvasSize <= 30.dp) 2.5.dp else 3.dp
+
     Box(
         modifier = modifier
             .size(canvasSize + 6.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(boxCorner))
             .background(Color(0xFF07080A))
-            .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+            .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(boxCorner))
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onPulseClick()
@@ -408,7 +411,7 @@ internal fun LiveDotMatrixCore(
                     pulseProgress = -1f
                 }
             }
-            .padding(3.dp),
+            .padding(innerPad),
         contentAlignment = Alignment.Center,
     ) {
         HighResDotMatrixCanvas(
@@ -685,7 +688,7 @@ internal fun DotMatrixStudioDialog(
                             stringResource(previewState.titleRes) + " · " +
                                 stringResource(previewState.subtitleRes)
                             ),
-                        style = InstrumentType.monoBody,
+                        style = InstrumentType.label,
                         color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -724,7 +727,7 @@ internal fun DotMatrixStudioDialog(
                             )
                             Text(
                                 text = stringResource(st.titleRes),
-                                style = InstrumentType.monoCaption.copy(fontWeight = FontWeight.SemiBold),
+                                style = InstrumentType.caption.copy(fontWeight = FontWeight.SemiBold),
                                 color = palette.textPrimary,
                             )
                         }
@@ -735,16 +738,17 @@ internal fun DotMatrixStudioDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(palette.surface)
-                            .border(0.75.dp, palette.lineSubtle, RoundedCornerShape(12.dp))
+                            .instrumentSurface(
+                                shape = RoundedCornerShape(14.dp),
+                                elevation = InstrumentElevation.Raised,
+                            )
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = stringResource(R.string.dot_studio_idle_doge),
-                            style = InstrumentType.monoBody,
+                            style = InstrumentType.label,
                             color = palette.textPrimary,
                         )
                         InstrumentToggleSwitch(
@@ -779,7 +783,7 @@ internal fun DotMatrixStudioDialog(
                         Spacer(Modifier.size(6.dp))
                         Text(
                             text = if (decoding) stringResource(R.string.dot_studio_upload_busy) else stringResource(R.string.dot_studio_upload_btn),
-                            style = InstrumentType.monoBody.copy(fontWeight = FontWeight.SemiBold),
+                            style = InstrumentType.label.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White,
                         )
                     }
@@ -803,7 +807,7 @@ internal fun DotMatrixStudioDialog(
                 }
 
                 statusTip?.let { tip ->
-                    Text(text = tip, style = InstrumentType.monoCaption, color = palette.accent)
+                    Text(text = tip, style = InstrumentType.caption, color = palette.accent)
                 }
 
                 InstrumentSectionHeader(title = stringResource(R.string.dot_studio_sec_hardware))
@@ -814,7 +818,7 @@ internal fun DotMatrixStudioDialog(
                 ) {
                     Text(
                         stringResource(R.string.dot_studio_resolution),
-                        style = InstrumentType.monoBody,
+                        style = InstrumentType.label,
                         color = palette.textSecondary,
                     )
                     InstrumentSegmentedTabs(
@@ -833,7 +837,7 @@ internal fun DotMatrixStudioDialog(
                 ) {
                     Text(
                         stringResource(R.string.dot_studio_led_color),
-                        style = InstrumentType.monoBody,
+                        style = InstrumentType.label,
                         color = palette.textSecondary,
                     )
                     InstrumentSegmentedTabs(
@@ -850,7 +854,7 @@ internal fun DotMatrixStudioDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.dot_studio_dither), style = InstrumentType.monoBody, color = palette.textSecondary)
+                    Text(stringResource(R.string.dot_studio_dither), style = InstrumentType.label, color = palette.textSecondary)
                     InstrumentToggleSwitch(
                         checked = DotMatrixStore.ditherEnabled,
                         onCheckedChange = { DotMatrixStore.updateConfig(context, newDither = it) },
@@ -862,7 +866,7 @@ internal fun DotMatrixStudioDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(stringResource(R.string.dot_studio_contrast), style = InstrumentType.monoCaption, color = palette.textSecondary)
+                        Text(stringResource(R.string.dot_studio_contrast), style = InstrumentType.caption, color = palette.textSecondary)
                         Text(
                             text = "%.2f".format(DotMatrixStore.contrast),
                             style = InstrumentType.monoCaption,

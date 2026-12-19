@@ -41,4 +41,16 @@ internal interface TaskMemoryQueueDao {
 
     @Query("SELECT * FROM task_plan_steps WHERE id = :stepId LIMIT 1")
     suspend fun step(stepId: String): TaskStepEntity?
+
+    @Query("SELECT * FROM task_plans WHERE conversation_key = :conversationKey AND status IN ('draft', 'active') ORDER BY updated_at DESC, id DESC LIMIT 1")
+    suspend fun activePlanForConversation(conversationKey: String): TaskPlanEntity?
+
+    @Query("SELECT * FROM task_plans WHERE conversation_key = :conversationKey AND status IN ('draft', 'active') ORDER BY updated_at DESC, id DESC LIMIT 1")
+    fun observeActivePlanForConversation(conversationKey: String): Flow<TaskPlanEntity?>
+
+    @Query("SELECT * FROM task_plans WHERE conversation_key = :conversationKey AND status IN ('draft', 'active')")
+    suspend fun activePlansForConversation(conversationKey: String): List<TaskPlanEntity>
+
+    @Query("SELECT * FROM task_plan_steps WHERE subagent_task_id = :subagentTaskId ORDER BY updated_at DESC LIMIT 1")
+    suspend fun stepBySubagentTaskId(subagentTaskId: String): TaskStepEntity?
 }

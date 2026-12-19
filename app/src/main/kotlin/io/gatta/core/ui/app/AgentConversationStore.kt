@@ -117,6 +117,9 @@ internal object AgentConversationStore {
                                     createdAt = stored[id]?.createdAt ?: state.updatedAt.takeIf { it != 0L } ?: System.currentTimeMillis(),
                                     updatedAt = state.updatedAt.takeIf { it != 0L } ?: System.currentTimeMillis(),
                                     modelId = state.modelId,
+                                    parentConversationId = state.parentConversationId,
+                                    handoffDepth = state.handoffDepth,
+                                    handoffBriefJson = state.handoffBriefJson,
                                 )
                                 phase = "write_metadata"
                                 dao.insertConversations(listOf(row))
@@ -266,6 +269,9 @@ internal object AgentConversationStore {
                 thinkingEnabled = conversation.reasoningEffortValue.enablesReasoning,
                 reasoningEffort = conversation.reasoningEffortValue,
                 modelId = conversation.modelId,
+                parentConversationId = conversation.parentConversationId,
+                handoffDepth = conversation.handoffDepth,
+                handoffBriefJson = conversation.handoffBriefJson,
                 messageStartIndex = page.startIndex,
                 hasEarlierMessages = page.hasEarlierMessages,
             )

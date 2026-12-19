@@ -133,12 +133,12 @@ internal fun InstrumentSideTimelineOverlay(
 
     val hairlineAlpha by animateFloatAsState(
         targetValue = if (expanded) 0f else 1f,
-        animationSpec = tween(160),
+        animationSpec = tween(160, easing = InstrumentMotion.Emphasized),
         label = "timeline_hairline_alpha",
     )
     val staircaseAlpha by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = tween(180),
+        animationSpec = tween(180, easing = InstrumentMotion.Emphasized),
         label = "timeline_staircase_alpha",
     )
 
@@ -173,8 +173,8 @@ internal fun InstrumentSideTimelineOverlay(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = fadeIn(tween(140)) + scaleIn(tween(160), initialScale = 0.92f),
-            exit = fadeOut(tween(110)) + scaleOut(tween(120), targetScale = 0.94f),
+            enter = fadeIn(tween(160, easing = InstrumentMotion.Emphasized)) + scaleIn(tween(180, easing = InstrumentMotion.Emphasized), initialScale = 0.92f),
+            exit = fadeOut(tween(120, easing = InstrumentMotion.EmphasizedAccelerate)) + scaleOut(tween(140, easing = InstrumentMotion.EmphasizedAccelerate), targetScale = 0.94f),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(end = 46.dp)
@@ -184,9 +184,11 @@ internal fun InstrumentSideTimelineOverlay(
             Column(
                 modifier = Modifier
                     .width(214.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.elevated.copy(alpha = 0.96f))
-                    .border(1.dp, palette.accent, RoundedCornerShape(16.dp))
+                    .instrumentSurface(
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = InstrumentElevation.Floating,
+                        borderColor = palette.accent.copy(alpha = 0.55f),
+                    )
                     .padding(horizontal = 13.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -219,7 +221,7 @@ internal fun InstrumentSideTimelineOverlay(
                 )
                 Text(
                     text = stringResource(R.string.gatta_timeline_release_jump),
-                    style = InstrumentType.monoCaption.copy(fontSize = 9.sp),
+                    style = InstrumentType.caption.copy(fontSize = 10.sp),
                     color = palette.textMuted,
                 )
             }

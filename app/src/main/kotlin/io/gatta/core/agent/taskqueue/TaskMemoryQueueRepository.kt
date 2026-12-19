@@ -222,6 +222,267 @@ internal class TaskMemoryQueueRepository(
         }
     }
 
+    // ------------------------------------------------------------------
+    // 自主长任务编排扩展（零 DB 迁移，复用 task_plans / task_plan_steps）
+    // ------------------------------------------------------------------
+
+    suspend fun activePlanForConversation(conversationKey: String): TaskPlanRecord? = withContext(Dispatchers.IO) {
+        if (conversationKey.isBlank()) return@withContext null
+        dao.activePlanForConversation(conversationKey.trim())?.let { plan ->
+            plan.toRecord(dao.steps(plan.id).map { it.toRecord() })
+        }
+    }
+
+    fun observeActivePlanForConversation(conversationKey: String): Flow<TaskPlanRecord?> =
+        dao.observeActivePlanForConversation(conversationKey.trim())
+            .map { plan -> plan?.let { p -> p.toRecord(dao.steps(p.id).map { it.toRecord() }) } }
+            .flowOn(Dispatchers.IO)
+
+    suspend fun findStepBySubagentTaskId(subagentTaskId: String): Pair<TaskPlanRecord, TaskStepRecord>? =
+        withContext(Dispatchers.IO) {
+            if (subagentTaskId.isBlank()) return@withContext null
+            val step = dao.stepBySubagentTaskId(subagentTaskId.trim()) ?: return@withContext null
+            val plan = dao.plan(step.planId) ?: return@withContext null
+            val steps = dao.steps(plan.id).map { it.toRecord() }
+            plan.toRecord(steps) to step.toRecord()
+        }
+
+    /** 取消同会话旧的未完成计划，创建并立即激活新的自主长任务计划。 */
+    suspend fun createAndActivatePlan(
+        conversationKey: String,
+        title: String,
+        goal: String,
+        steps: List<TaskStepDraft>,
+        contextSummary: String = "",
+    ): TaskPlanRecord = withContext(Dispatchers.IO) {
+        val key = conversationKey.trim()
+        require(key.isNotBlank()) { "conversationKey must not be blank" }
+        require(title.isNotBlank() && title.length <= MAX_TITLE_CHARS) { "Invalid plan title" }
+        require(goal.isNotBlank() && goal.length <= MAX_GOAL_CHARS) { "Invalid plan goal" }
+        require(steps.isNotEmpty() && steps.size <= MAX_STEPS) { "A plan needs 1..$MAX_STEPS steps" }
+        val now = clock()
+        val planId = idFactory()
+        val stepIds = steps.map { draft -> draft.id.trim().ifBlank { idFactory() } }
+        require(stepIds.distinct().size == stepIds.size) { "Step IDs must be unique" }
+        val knownIds = stepIds.toSet()
+        steps.forEachIndexed { index, draft ->
+            require(draft.title.isNotBlank() && draft.title.length <= MAX_TITLE_CHARS) { "Invalid step title" }
+            require(draft.completionCriteria.isNotBlank()) { "Completion criteria must not be blank" }
+            require(draft.completionCriteria.length <= MAX_CRITERIA_CHARS) { "Completion criteria too long" }
+            require(draft.dependsOnStepIds.all { it in knownIds && it != stepIds[index] }) {
+                "Step dependencies must reference another step in the same plan"
+            }
+            require(draft.dependsOnStepIds.distinct().size == draft.dependsOnStepIds.size) {
+                "Duplicate step dependency"
+            }
+        }
+        validateAcyclic(stepIds, steps.map { it.dependsOnStepIds })
+        val plan = TaskPlanEntity(
+            id = planId,
+            conversationKey = key,
+            title = title.trim(),
+            goal = goal.trim(),
+            status = TaskPlanStatus.ACTIVE.storedValue,
+            contextSummary = contextSummary.take(MAX_CONTEXT_CHARS),
+            nextAction = "推进首批就绪步骤",
+            createdAt = now,
+            updatedAt = now,
+        )
+        val rows = steps.mapIndexed { index, draft ->
+            TaskStepEntity(
+                id = stepIds[index],
+                planId = planId,
+                position = index,
+                title = draft.title.trim(),
+                completionCriteria = draft.completionCriteria.trim(),
+                status = TaskStepStatus.PENDING.storedValue,
+                dependsOnJson = draft.dependsOnStepIds.toJson(),
+                createdAt = now,
+                updatedAt = now,
+            )
+        }
+        database.withTransaction {
+            dao.activePlansForConversation(key).forEach { stale ->
+                dao.updatePlan(
+                    stale.copy(
+                        status = TaskPlanStatus.CANCELLED.storedValue,
+                        currentStepId = null,
+                        nextAction = "已被新计划替换",
+                        updatedAt = now,
+                    ),
+                )
+            }
+            dao.insertPlan(plan)
+            dao.insertSteps(rows)
+        }
+        plan.toRecord(rows.map { it.toRecord() })
+    }
+
+    /** 按步骤 ID 启动（支持多步骤各自绑定子智能体并行执行）。 */
+    suspend fun startStep(stepId: String, subagentTaskId: String? = null): TaskStepRecord? =
+        withContext(Dispatchers.IO) {
+            database.withTransaction {
+                val step = requireStep(stepId)
+                val plan = requirePlan(step.planId)
+                if (TaskPlanStatus.fromStored(plan.status) != TaskPlanStatus.ACTIVE) {
+                    return@withTransaction null
+                }
+                val from = TaskStepStatus.fromStored(step.status)
+                if (from !in setOf(TaskStepStatus.PENDING, TaskStepStatus.CHANGES_REQUESTED, TaskStepStatus.BLOCKED)) {
+                    return@withTransaction null
+                }
+                val steps = dao.steps(plan.id)
+                val completed = steps.filter { it.status == TaskStepStatus.COMPLETED.storedValue }.map { it.id }.toSet()
+                if (!step.dependencyIds().all { it in completed }) {
+                    return@withTransaction null
+                }
+                val now = clock()
+                val updated = step.copy(
+                    status = TaskStepStatus.IN_PROGRESS.storedValue,
+                    subagentTaskId = subagentTaskId?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_REFERENCE_CHARS)
+                        ?: step.subagentTaskId,
+                    acceptanceNote = "",
+                    updatedAt = now,
+                )
+                check(dao.updateStep(updated) == 1)
+                dao.updatePlan(
+                    plan.copy(
+                        currentStepId = plan.currentStepId ?: step.id,
+                        nextAction = step.title,
+                        updatedAt = now,
+                    ),
+                )
+                updated.toRecord()
+            }
+        }
+
+    suspend fun linkStepSubagent(stepId: String, subagentTaskId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val cleanTaskId = subagentTaskId.trim()
+            if (cleanTaskId.isEmpty()) return@withContext false
+            database.withTransaction {
+                val step = requireStep(stepId)
+                val now = clock()
+                dao.updateStep(
+                    step.copy(
+                        subagentTaskId = cleanTaskId.take(MAX_REFERENCE_CHARS),
+                        updatedAt = now,
+                    ),
+                ) == 1
+            }
+        }
+
+    /** 主智能体验收步骤后自主标记完成；若全部步骤均已完成则自动结束计划。 */
+    suspend fun completeStepAutonomously(
+        stepId: String,
+        summary: String,
+        evidenceRef: String = "",
+    ): TaskPlanRecord? = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            val step = requireStep(stepId)
+            val plan = requirePlan(step.planId)
+            val currentStatus = TaskStepStatus.fromStored(step.status)
+            if (currentStatus == TaskStepStatus.CANCELLED) return@withTransaction null
+            val now = clock()
+            val updatedStep = step.copy(
+                status = TaskStepStatus.COMPLETED.storedValue,
+                executionSummary = summary.ifBlank { step.executionSummary }.take(MAX_SUMMARY_CHARS),
+                evidenceRef = evidenceRef.ifBlank { step.evidenceRef }.take(MAX_REFERENCE_CHARS),
+                acceptedBy = ACCEPTED_BY_AGENT,
+                acceptedAt = now,
+                completedAt = now,
+                updatedAt = now,
+            )
+            check(dao.updateStep(updatedStep) == 1)
+            val allSteps = dao.steps(plan.id)
+            val allCompleted = allSteps.all { it.id == stepId || it.status == TaskStepStatus.COMPLETED.storedValue }
+            val nextInProgress = allSteps.firstOrNull {
+                it.id != stepId && it.status == TaskStepStatus.IN_PROGRESS.storedValue
+            }?.id
+            val updatedPlan = plan.copy(
+                status = if (allCompleted) TaskPlanStatus.COMPLETED.storedValue else plan.status,
+                currentStepId = nextInProgress,
+                nextAction = if (allCompleted) "计划步骤已全部完成" else "等待下一个可执行步骤",
+                updatedAt = now,
+                completedAt = if (allCompleted) now else plan.completedAt,
+            )
+            dao.updatePlan(updatedPlan)
+            updatedPlan.toRecord(allSteps.map { if (it.id == stepId) updatedStep.toRecord() else it.toRecord() })
+        }
+    }
+
+    suspend fun markStepBlocked(stepId: String, reason: String): TaskPlanRecord? =
+        withContext(Dispatchers.IO) {
+            database.withTransaction {
+                val step = requireStep(stepId)
+                val plan = requirePlan(step.planId)
+                val currentStatus = TaskStepStatus.fromStored(step.status)
+                if (currentStatus == TaskStepStatus.COMPLETED || currentStatus == TaskStepStatus.CANCELLED) {
+                    return@withTransaction null
+                }
+                val now = clock()
+                val updatedStep = step.copy(
+                    status = TaskStepStatus.BLOCKED.storedValue,
+                    acceptanceNote = reason.take(MAX_NOTE_CHARS),
+                    updatedAt = now,
+                )
+                check(dao.updateStep(updatedStep) == 1)
+                val allSteps = dao.steps(plan.id)
+                val nextInProgress = allSteps.firstOrNull {
+                    it.id != stepId && it.status == TaskStepStatus.IN_PROGRESS.storedValue
+                }?.id
+                val updatedPlan = plan.copy(
+                    currentStepId = nextInProgress,
+                    nextAction = "步骤阻塞：${step.title}",
+                    updatedAt = now,
+                )
+                dao.updatePlan(updatedPlan)
+                updatedPlan.toRecord(allSteps.map { if (it.id == stepId) updatedStep.toRecord() else it.toRecord() })
+            }
+        }
+
+    suspend fun completePlan(planId: String, summary: String = ""): Boolean =
+        withContext(Dispatchers.IO) {
+            database.withTransaction {
+                val plan = requirePlan(planId)
+                val status = TaskPlanStatus.fromStored(plan.status)
+                if (status == TaskPlanStatus.COMPLETED || status == TaskPlanStatus.CANCELLED) {
+                    return@withTransaction false
+                }
+                val now = clock()
+                dao.updatePlan(
+                    plan.copy(
+                        status = TaskPlanStatus.COMPLETED.storedValue,
+                        contextSummary = if (summary.isNotBlank()) summary.take(MAX_CONTEXT_CHARS) else plan.contextSummary,
+                        currentStepId = null,
+                        nextAction = "计划已完成",
+                        updatedAt = now,
+                        completedAt = now,
+                    ),
+                ) == 1
+            }
+        }
+
+    suspend fun cancelPlan(planId: String, reason: String = "已取消"): Boolean =
+        withContext(Dispatchers.IO) {
+            database.withTransaction {
+                val plan = requirePlan(planId)
+                val status = TaskPlanStatus.fromStored(plan.status)
+                if (status == TaskPlanStatus.COMPLETED || status == TaskPlanStatus.CANCELLED) {
+                    return@withTransaction false
+                }
+                val now = clock()
+                dao.updatePlan(
+                    plan.copy(
+                        status = TaskPlanStatus.CANCELLED.storedValue,
+                        currentStepId = null,
+                        nextAction = reason.take(MAX_ACTION_CHARS),
+                        updatedAt = now,
+                    ),
+                ) == 1
+            }
+        }
+
     private suspend fun requirePlan(planId: String): TaskPlanEntity =
         requireNotNull(dao.plan(planId)) { "Unknown plan: $planId" }
 
@@ -267,6 +528,7 @@ internal class TaskMemoryQueueRepository(
 
     companion object {
         private const val ACCEPTED_BY_USER = "user"
+        private const val ACCEPTED_BY_AGENT = "agent"
         private const val MAX_STEPS = 100
         private const val MAX_TITLE_CHARS = 240
         private const val MAX_GOAL_CHARS = 8_000

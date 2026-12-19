@@ -37,13 +37,10 @@ import io.gatta.core.agent.device.BoundedRootCommandExecutor
 import io.gatta.core.agent.privilege.OpportunityScanner
 import io.gatta.core.agent.privilege.PersistPartitionTools
 import io.gatta.core.agent.privilege.PrivilegeProfileStore
-import io.gatta.core.agent.privilege.vulndb.VulnDb
-import io.gatta.core.agent.privilege.vulndb.VulnFetcher
 import io.gatta.core.agent.privilege.PrivilegeTier
 import io.gatta.core.agent.privilege.escalation.EscalationChannel
 import io.gatta.core.agent.privilege.escalation.EscalationLedger
 import io.gatta.core.agent.privilege.escalation.EscalationSource
-import io.gatta.core.agent.privilege.vulndb.VulnAttemptRunner
 import io.gatta.core.core.AndroidAgentLogger
 import io.gatta.core.ui.components.GattaArrowPreference
 import io.gatta.core.ui.components.GattaChoiceChip
@@ -52,7 +49,6 @@ import io.gatta.core.ui.components.GattaPreferenceDivider
 import io.gatta.core.ui.components.GattaPreferenceGroup
 import io.gatta.core.ui.components.GattaPreferenceGroupTitle
 import io.gatta.core.ui.components.GattaTextButton
-import io.gatta.core.ui.components.GattaSwitch
 import io.gatta.core.ui.components.MiuixScaffoldPage
 import io.gatta.core.ui.components.PrivilegeChannelCard
 import io.gatta.core.ui.components.PrivilegeGapsCard
@@ -71,65 +67,21 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 权限中枢：侦查 → 提权路径 → 漏洞匹配 → 手动操作 → 漏洞库管理，一页串起来。
- *
- * 数据流只有一条：侦查产出 [OpportunityScanner.ReconReport]，
- * 提权路径评估与漏洞匹配都消费同一份报告；漏洞库的三层（builtin/fetched/manual）
- * 由 [VulnDb] 合并，manual 层的写入口就在本页底部表单。
+ * 权限中枢：权限画像 → 系统侦查 → 提权机会评估 → 提权通道台账 → 分区手动操作。
  *
  * 纪律沿自 [PrivilegeProfileStore] 与 [OpportunityScanner]：
  * - 侦查（含 su 实测）只能由用户点击触发，可能弹 Magisk 授权窗；
  * - 所有耗时动作放 Dispatchers.IO，busyKey 统一禁用页面控件；
- * - 破坏性动作（写分区、SELinux 切换、删条目）armedKey 二次确认。
+ * - 破坏性动作（写分区、SELinux 切换、撤销通道）armedKey 二次确认。
  */
 
 private enum class NoticeTone { INFO, SUCCESS, WARNING, ERROR }
 
 private data class Notice(val text: String, val tone: NoticeTone)
 
-private enum class MatchFilter(val label: String) {
-    HITS(AppStrings.get(R.string.phs2_000)),
-    ALL(AppStrings.get(R.string.phs2_001)),
-    NO_MATCH(AppStrings.get(R.string.phs2_002)),
-}
-
-/** 手动条目表单的状态盒：字段太多，收进一个类传一个参数。 */
-private class ManualFormState {
-    var id by mutableStateOf("")
-    var title by mutableStateOf("")
-    var severity by mutableStateOf("high")
-    var type by mutableStateOf("kernel_escalation")
-    var prerequisites by mutableStateOf("")
-    var description by mutableStateOf("")
-    var exploitHint by mutableStateOf("")
-    var references by mutableStateOf("")
-    var notes by mutableStateOf("")
-    var manufacturers by mutableStateOf("")
-    var socPlatforms by mutableStateOf("")
-    var sdkMin by mutableStateOf("")
-    var sdkMax by mutableStateOf("")
-    var patchBefore by mutableStateOf("")
-    var requiresRoot by mutableStateOf(false)
-    var requiresBootloaderUnlocked by mutableStateOf(false)
-    var confirmedWorking by mutableStateOf(false)
-
-    fun reset() {
-        id = ""; title = ""; severity = "high"; type = "kernel_escalation"
-        prerequisites = ""; description = ""; exploitHint = ""; references = ""; notes = ""
-        manufacturers = ""; socPlatforms = ""; sdkMin = ""; sdkMax = ""; patchBefore = ""
-        requiresRoot = false; requiresBootloaderUnlocked = false; confirmedWorking = false
-    }
-}
-
 @Composable
 internal fun PrivilegeHubScreen(
     onBack: () -> Unit,
-    /**
-     * 「让 AI 尝试」的出口。
-     *
-     * 中枢页不自己跑利用流程：真正的推理由模型带着工具做，用户能在聊天里看见每一步，
-     * 也能中途叫停。这里只负责把条目详情拼成一段开场白交出去。
-     */
     onAskAi: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -159,51 +111,8 @@ internal fun PrivilegeHubScreen(
     var report by remember { mutableStateOf<OpportunityScanner.ReconReport?>(null) }
     val opportunities = remember(report) { report?.let { scanner.evaluate(it) } ?: emptyList() }
 
-    var vulnRev by remember { mutableStateOf(0) }
-    val counts = remember(vulnRev) { VulnDb.counts(context) }
-    val manualEntries = remember(vulnRev) { VulnDb.all(context).filter { it.source == "manual" } }
-    var matchFilter by remember { mutableStateOf(MatchFilter.HITS) }
-    var expanded by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val matches = remember(report, vulnRev) {
-        report?.let { r -> VulnDb.matchAll(context, r) } ?: emptyList()
-    }
-
-    /*
-     * 尝试会话与提权台账。
-     *
-     * 这两块在聊天里也会被工具写入，所以每次进页面、每次动作完都重读一次盘，
-     * 不做跨页缓存——读到旧状态比多读一次文件糟得多。
-     */
-    val attemptRunner = remember(executor) {
-        VulnAttemptRunner(context) { cmd, timeout, max -> executor.execute(cmd, timeout, max) }
-    }
     var hubRev by remember { mutableStateOf(0) }
-    val attempts = remember(hubRev) { attemptRunner.summaries(5) }
     val channels = remember(hubRev) { EscalationLedger.channels(context) }
-
-    fun askAiFor(match: VulnDb.VulnMatch) {
-        val entry = match.entry
-        val prompt = buildString {
-            append(AppStrings.get(R.string.phs2_003))
-            append("\n\nid：").append(entry.id)
-            append(AppStrings.get(R.string.phs2_004)).append(entry.title)
-            append(AppStrings.get(R.string.phs2_005)).append(entry.severity)
-            append(AppStrings.get(R.string.phs2_006)).append(match.level.name.lowercase(Locale.US))
-            append(AppStrings.get(R.string.phs2_007)).append(entry.source)
-            append(AppStrings.get(R.string.phs2_008)).append(entry.prerequisites.ifBlank { AppStrings.get(R.string.phs2_009) })
-            append(AppStrings.get(R.string.phs2_010)).append(entry.exploitHint.ifBlank { AppStrings.get(R.string.phs2_011) })
-            if (match.reasons.isNotEmpty()) {
-                append(AppStrings.get(R.string.phs2_012))
-                match.reasons.forEach { append("\n  - ").append(it) }
-            }
-            append(AppStrings.get(R.string.phs2_013))
-            append(AppStrings.get(R.string.phs2_014))
-            append(AppStrings.get(R.string.phs2_015))
-            append(AppStrings.get(R.string.phs2_016))
-            append(AppStrings.get(R.string.phs2_017))
-        }
-        onAskAi(prompt)
-    }
 
     fun verifyChannel(channelId: String) {
         val key = "esc-verify-$channelId"
@@ -295,36 +204,12 @@ internal fun PrivilegeHubScreen(
         }
     }
 
-    fun abortAttempt(sessionId: String) {
-        busyKey = "att-abort-$sessionId"
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    attemptRunner.execute(
-                        VulnAttemptRunner.ABORT,
-                        JSONObject().put("session_id", sessionId).put("reason", AppStrings.get(R.string.phs2_029)),
-                    )
-                }
-            }
-            notice = Notice(AppStrings.get(R.string.phs2_030, sessionId), NoticeTone.INFO)
-            hubRev++
-            busyKey = null
-        }
-    }
-
     var partitions by remember { mutableStateOf<List<OpportunityScanner.PartitionEntry>?>(null) }
     var partitionError by remember { mutableStateOf<String?>(null) }
     var recentImages by remember { mutableStateOf<List<String>>(emptyList()) }
     var writeName by remember { mutableStateOf("") }
     var writePath by remember { mutableStateOf("") }
     var writePlan by remember { mutableStateOf<String?>(null) }
-
-    val manualForm = remember { ManualFormState() }
-    var manualFormOpen by remember { mutableStateOf(false) }
-
-    fun toggleExpand(key: String) {
-        expanded = if (key in expanded) expanded - key else expanded + key
-    }
 
     fun recon() {
         busyKey = "recon"
@@ -469,99 +354,6 @@ internal fun PrivilegeHubScreen(
         }
     }
 
-    fun fetchKev() {
-        busyKey = "kev"
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { VulnFetcher.fetchKev(context) }.getOrNull()
-            }
-            when {
-                result == null -> notice = Notice(AppStrings.get(R.string.phs2_051), NoticeTone.ERROR)
-                result.ok -> {
-                    notice = Notice(
-                        AppStrings.get(R.string.phs2_052, result.originTag ?: "", result.saved, result.skipped, result.totalKev),
-                        NoticeTone.SUCCESS,
-                    )
-                    vulnRev++
-                }
-                else -> notice = Notice(AppStrings.get(R.string.phs2_053, result.error ?: ""), NoticeTone.ERROR)
-            }
-            busyKey = null
-        }
-    }
-
-    fun saveManual() {
-        val id = manualForm.id.trim()
-        if (id.isBlank()) {
-            notice = Notice(AppStrings.get(R.string.phs2_054), NoticeTone.ERROR)
-            return
-        }
-        busyKey = "manual-save"
-        scope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                runCatching {
-                    VulnDb.writeManual(
-                        context,
-                        VulnDb.VulnEntry(
-                            id = id,
-                            title = manualForm.title.trim().ifBlank { id },
-                            type = manualForm.type,
-                            severity = manualForm.severity,
-                            affected = VulnDb.VulnAffected(
-                                manufacturers = manualForm.manufacturers.split(',', '，')
-                                    .map { it.trim() }.filter { it.isNotEmpty() },
-                                socPlatforms = manualForm.socPlatforms.split(',', '，')
-                                    .map { it.trim() }.filter { it.isNotEmpty() },
-                                sdkMin = manualForm.sdkMin.trim().toIntOrNull(),
-                                sdkMax = manualForm.sdkMax.trim().toIntOrNull(),
-                                patchBefore = manualForm.patchBefore.trim().takeIf { it.isNotBlank() },
-                                requiresRoot = manualForm.requiresRoot,
-                                requiresBootloaderUnlocked = manualForm.requiresBootloaderUnlocked,
-                            ),
-                            prerequisites = manualForm.prerequisites.trim(),
-                            description = manualForm.description.trim(),
-                            exploitHint = manualForm.exploitHint.trim().ifBlank { AppStrings.get(R.string.phs2_055) },
-                            references = manualForm.references.lines().map { it.trim() }.filter { it.isNotBlank() },
-                            source = "manual",
-                            confirmedWorking = manualForm.confirmedWorking,
-                            addedAt = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()),
-                            notes = manualForm.notes.trim().takeIf { it.isNotBlank() },
-                        ),
-                    )
-                }.getOrNull()
-            }
-            if (saved == null) {
-                notice = Notice(AppStrings.get(R.string.phs2_056), NoticeTone.ERROR)
-            } else {
-                notice = Notice(AppStrings.get(R.string.phs2_057, saved.id), NoticeTone.SUCCESS)
-                vulnRev++
-                manualForm.reset()
-                manualFormOpen = false
-            }
-            busyKey = null
-        }
-    }
-
-    fun deleteManual(id: String) {
-        val key = "manual-del-$id"
-        if (armedKey != key) {
-            armedKey = key
-            notice = Notice(AppStrings.get(R.string.phs2_058, id), NoticeTone.WARNING)
-            return
-        }
-        armedKey = null
-        busyKey = key
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching { VulnDb.deleteManual(context, id) }.getOrDefault(false)
-            }
-            notice = if (ok) Notice(AppStrings.get(R.string.phs2_059, id), NoticeTone.SUCCESS)
-            else Notice(AppStrings.get(R.string.phs2_060), NoticeTone.ERROR)
-            if (ok) vulnRev++
-            busyKey = null
-        }
-    }
-
     MiuixScaffoldPage(title = AppStrings.get(R.string.phs2_061), onBack = onBack) {
         notice?.let { current ->
             item(key = "notice") { NoticeCard(current) { notice = null } }
@@ -643,73 +435,6 @@ internal fun PrivilegeHubScreen(
             }
         }
 
-        item(key = "vuln-title") { GattaPreferenceGroupTitle(AppStrings.get(R.string.phs2_074)) }
-        item(key = "vuln-filter") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MatchFilter.entries.forEach { option ->
-                    GattaChoiceChip(
-                        text = when (option) {
-                            MatchFilter.HITS ->
-                                AppStrings.get(R.string.phs2_075, matches.count { it.level != VulnDb.MatchLevel.NO_MATCH })
-                            MatchFilter.ALL -> AppStrings.get(R.string.phs2_076, matches.size)
-                            MatchFilter.NO_MATCH ->
-                                AppStrings.get(R.string.phs2_077, matches.count { it.level == VulnDb.MatchLevel.NO_MATCH })
-                        },
-                        selected = option == matchFilter,
-                        onClick = { matchFilter = option },
-                    )
-                }
-            }
-        }
-        if (currentReport == null) {
-            item(key = "vuln-empty") { HintText(AppStrings.get(R.string.phs2_078)) }
-        } else {
-            val shown = matches.filter { m ->
-                when (matchFilter) {
-                    MatchFilter.HITS -> m.level != VulnDb.MatchLevel.NO_MATCH
-                    MatchFilter.ALL -> true
-                    MatchFilter.NO_MATCH -> m.level == VulnDb.MatchLevel.NO_MATCH
-                }
-            }
-            if (shown.isEmpty()) {
-                item(key = "vuln-none") { HintText(AppStrings.get(R.string.phs2_079)) }
-            }
-            shown.forEach { m ->
-                item(key = "vuln-${m.entry.id}") {
-                    VulnMatchCard(
-                        match = m,
-                        expanded = m.entry.id in expanded,
-                        attempt = attempts.firstOrNull { it.vulnId == m.entry.id },
-                        onToggleExpand = { toggleExpand(m.entry.id) },
-                        onAskAi = { askAiFor(m) },
-                    )
-                }
-            }
-        }
-
-        item(key = "att-title") { GattaPreferenceGroupTitle(AppStrings.get(R.string.phs2_080)) }
-        if (attempts.isEmpty()) {
-            item(key = "att-empty") {
-                HintText(AppStrings.get(R.string.phs2_081))
-            }
-        } else {
-            attempts.forEach { attempt ->
-                item(key = "att-${attempt.id}") {
-                    AttemptRow(
-                        attempt = attempt,
-                        busy = busyKey != null,
-                        onAbort = { abortAttempt(attempt.id) },
-                    )
-                }
-            }
-        }
-
         item(key = "part-title") { GattaPreferenceGroupTitle(AppStrings.get(R.string.phs2_082)) }
         item(key = "part-list-button") {
             GattaPreferenceGroup {
@@ -770,64 +495,6 @@ internal fun PrivilegeHubScreen(
                 armedPermissive = armedKey == "selinux-permissive",
                 onSet = { setSelinux(it) },
             )
-        }
-
-        item(key = "db-title") { GattaPreferenceGroupTitle(AppStrings.get(R.string.phs2_088)) }
-        item(key = "db-counts") {
-            GattaPreferenceGroup {
-                CountRow(AppStrings.get(R.string.phs2_089), counts.first)
-                GattaPreferenceDivider(hasLeading = true)
-                CountRow(AppStrings.get(R.string.phs2_090), counts.second)
-                GattaPreferenceDivider(hasLeading = true)
-                CountRow(AppStrings.get(R.string.phs2_091), counts.third)
-            }
-        }
-        item(key = "db-kev") {
-            GattaPreferenceGroup {
-                GattaArrowPreference(
-                    title = if (busyKey == "kev") AppStrings.get(R.string.phs2_092) else AppStrings.get(R.string.phs2_093),
-                    summary = AppStrings.get(R.string.phs2_094),
-                    enabled = busyKey == null,
-                    onClick = { fetchKev() },
-                )
-            }
-        }
-        item(key = "db-manual-button") {
-            GattaPreferenceGroup {
-                GattaArrowPreference(
-                    title = if (manualFormOpen) AppStrings.get(R.string.phs2_095) else AppStrings.get(R.string.phs2_096),
-                    summary = AppStrings.get(R.string.phs2_097),
-                    enabled = busyKey == null,
-                    onClick = { manualFormOpen = !manualFormOpen },
-                )
-            }
-        }
-        if (manualFormOpen) {
-            item(key = "db-manual-form") {
-                ManualEntryForm(
-                    form = manualForm,
-                    anyBusy = busyKey != null,
-                    onSave = { saveManual() },
-                )
-            }
-        }
-        if (manualEntries.isNotEmpty()) {
-            item(key = "db-manual-list-title") {
-                GattaPreferenceGroupTitle(AppStrings.get(R.string.phs2_098, manualEntries.size))
-            }
-            item(key = "db-manual-list") {
-                GattaPreferenceGroup {
-                    manualEntries.forEachIndexed { index, entry ->
-                        if (index > 0) GattaPreferenceDivider(hasLeading = false)
-                        ManualRow(
-                            entry = entry,
-                            armed = armedKey == "manual-del-${entry.id}",
-                            anyBusy = busyKey != null,
-                            onDelete = { deleteManual(entry.id) },
-                        )
-                    }
-                }
-            }
         }
 
         item(key = "footer") {
@@ -895,7 +562,7 @@ private fun StatePill(text: String, tint: Color) {
 @Composable
 private fun severityColor(severity: String): Color = when (severity.lowercase(Locale.US)) {
     "critical" -> MiuixTheme.colorScheme.error
-    "high" -> Color(0xFFFF7700)
+    "high" -> StatusWarning
     "medium" -> StatusWarning
     else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
 }
@@ -906,19 +573,6 @@ private fun feasibilityColor(f: OpportunityScanner.Feasibility): Color = when (f
     OpportunityScanner.Feasibility.READY -> MiuixTheme.colorScheme.primary
     OpportunityScanner.Feasibility.PARTIAL -> StatusWarning
     OpportunityScanner.Feasibility.BLOCKED -> MiuixTheme.colorScheme.error
-}
-
-@Composable
-private fun matchColor(level: VulnDb.MatchLevel): Color = when (level) {
-    VulnDb.MatchLevel.EXACT -> StatusSuccess
-    VulnDb.MatchLevel.POSSIBLE -> StatusWarning
-    VulnDb.MatchLevel.NO_MATCH -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-}
-
-private fun matchLabel(level: VulnDb.MatchLevel): String = when (level) {
-    VulnDb.MatchLevel.EXACT -> AppStrings.get(R.string.phs2_101)
-    VulnDb.MatchLevel.POSSIBLE -> AppStrings.get(R.string.phs2_102)
-    VulnDb.MatchLevel.NO_MATCH -> AppStrings.get(R.string.phs2_103)
 }
 
 private fun triText(v: Boolean?): String = when (v) {
@@ -1066,150 +720,6 @@ private fun OpportunityCard(
 }
 
 @Composable
-private fun VulnMatchCard(
-    match: VulnDb.VulnMatch,
-    expanded: Boolean,
-    attempt: VulnAttemptRunner.AttemptSummary?,
-    onToggleExpand: () -> Unit,
-    onAskAi: () -> Unit,
-) {
-    val entry = match.entry
-    GattaPreferenceGroup {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onToggleExpand)
-                .padding(16.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = entry.title,
-                    style = MiuixTheme.textStyles.body1,
-                    color = if (match.level == VulnDb.MatchLevel.NO_MATCH) {
-                        MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    } else {
-                        MiuixTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                StatePill(text = entry.severity, tint = severityColor(entry.severity))
-                Spacer(Modifier.width(6.dp))
-                StatePill(text = matchLabel(match.level), tint = matchColor(match.level))
-            }
-            if (entry.confirmedWorking) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = AppStrings.get(R.string.phs2_124),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = StatusSuccess,
-                )
-            }
-            if (attempt != null) {
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatePill(text = attemptStatusLabel(attempt.status), tint = attemptStatusColor(attempt.status))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = attempt.id + AppStrings.get(R.string.phs2_125) + attempt.probeCount + AppStrings.get(R.string.phs2_126) + attempt.commandCount,
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-            }
-            if (!expanded) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = entry.prerequisites.take(80),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (expanded) {
-                Spacer(Modifier.height(6.dp))
-                DetailBlock(AppStrings.get(R.string.phs2_127), entry.prerequisites)
-                DetailBlock(AppStrings.get(R.string.phs2_128), entry.description)
-                DetailBlock(AppStrings.get(R.string.phs2_129), entry.exploitHint)
-                entry.notes?.let { DetailBlock(AppStrings.get(R.string.phs2_130), it) }
-                if (match.reasons.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = AppStrings.get(R.string.phs2_131),
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.primary,
-                    )
-                    match.reasons.forEach { reason ->
-                        val tint = when {
-                            reason.startsWith(AppStrings.get(R.string.phs2_132)) -> StatusWarning
-                            else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        }
-                        Text(
-                            text = "· $reason",
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = tint,
-                        )
-                    }
-                }
-                if (entry.references.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = AppStrings.get(R.string.phs2_133) + entry.references.size + "）",
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.primary,
-                    )
-                    entry.references.forEach { ref ->
-                        Text(
-                            text = ref,
-                            style = MiuixTheme.textStyles.footnote2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Text(
-                    text = AppStrings.get(R.string.phs2_134) + entry.source + (entry.originTag?.let { " · $it" } ?: "") +
-                        (entry.addedAt?.let { " · $it" } ?: "") + AppStrings.get(R.string.phs2_135),
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f),
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                GattaTextButton(text = AppStrings.get(R.string.phs2_136), onClick = onAskAi)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = AppStrings.get(R.string.phs2_137),
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun attemptStatusLabel(status: String): String = when (status) {
-    "planned" -> AppStrings.get(R.string.phs2_138)
-    "probing" -> AppStrings.get(R.string.phs2_139)
-    "testing" -> AppStrings.get(R.string.phs2_140)
-    "succeeded" -> AppStrings.get(R.string.phs2_141)
-    "failed" -> AppStrings.get(R.string.phs2_142)
-    "aborted" -> AppStrings.get(R.string.phs2_143)
-    else -> status
-}
-
-@Composable
-private fun attemptStatusColor(status: String): Color = when (status) {
-    "succeeded" -> StatusSuccess
-    "failed" -> MiuixTheme.colorScheme.error
-    "aborted" -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-    else -> StatusWarning
-}
-
-@Composable
 private fun EscalationChannelRow(
     channel: EscalationChannel,
     usable: Boolean,
@@ -1277,39 +787,6 @@ private fun EscalationChannelRow(
                     enabled = !busy,
                     onClick = onRelease,
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AttemptRow(
-    attempt: VulnAttemptRunner.AttemptSummary,
-    busy: Boolean,
-    onAbort: () -> Unit,
-) {
-    GattaPreferenceGroup {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = attempt.title,
-                    style = MiuixTheme.textStyles.body1,
-                    color = MiuixTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                StatePill(text = attemptStatusLabel(attempt.status), tint = attemptStatusColor(attempt.status))
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = attempt.id + " · " + attempt.vulnId + AppStrings.get(R.string.phs2_158) + attempt.probeCount +
-                    AppStrings.get(R.string.phs2_159) + attempt.commandCount +
-                    (attempt.escalationId?.let { AppStrings.get(R.string.phs2_160, it) } ?: ""),
-                style = MiuixTheme.textStyles.footnote2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            if (attempt.status == "planned" || attempt.status == "probing" || attempt.status == "testing") {
-                Spacer(Modifier.height(8.dp))
-                GattaTextButton(text = AppStrings.get(R.string.phs2_161), enabled = !busy, onClick = onAbort)
             }
         }
     }
@@ -1498,155 +975,4 @@ private fun SelinuxCard(
             )
         }
     }
-}
-
-@Composable
-private fun CountRow(label: String, count: Int) {
-    GattaPreference(
-        title = label,
-        endActions = {
-            Text(
-                text = AppStrings.get(R.string.phs2_183, count),
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-        },
-    )
-}
-
-private val SEVERITY_OPTIONS = listOf("critical", "high", "medium", "low", "info")
-private val TYPE_OPTIONS = listOf(
-    "kernel_escalation", "driver_escalation", "sandbox_escape",
-    "bluetooth_entry", "logic", "other",
-)
-
-@Composable
-private fun ManualEntryForm(
-    form: ManualFormState,
-    anyBusy: Boolean,
-    onSave: () -> Unit,
-) {
-    GattaPreferenceGroup {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Text(
-                text = AppStrings.get(R.string.phs2_184),
-                style = MiuixTheme.textStyles.body1,
-                color = MiuixTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.height(8.dp))
-            FormTextField(AppStrings.get(R.string.phs2_185), form.id) { form.id = it }
-            FormTextField(AppStrings.get(R.string.phs2_186), form.title) { form.title = it }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = AppStrings.get(R.string.phs2_187),
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            ChipRow(options = SEVERITY_OPTIONS, selected = form.severity) { form.severity = it }
-            Text(
-                text = AppStrings.get(R.string.phs2_188),
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            ChipRow(options = TYPE_OPTIONS, selected = form.type) { form.type = it }
-            FormTextField(AppStrings.get(R.string.phs2_189), form.prerequisites) { form.prerequisites = it }
-            FormTextField(AppStrings.get(R.string.phs2_190), form.description) { form.description = it }
-            FormTextField(AppStrings.get(R.string.phs2_191), form.exploitHint) { form.exploitHint = it }
-            FormTextField(AppStrings.get(R.string.phs2_192), form.references) { form.references = it }
-            FormTextField(AppStrings.get(R.string.phs2_193), form.notes) { form.notes = it }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = AppStrings.get(R.string.phs2_194),
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.primary,
-            )
-            FormTextField(AppStrings.get(R.string.phs2_195), form.manufacturers) { form.manufacturers = it }
-            FormTextField(AppStrings.get(R.string.phs2_196), form.socPlatforms) { form.socPlatforms = it }
-            FormTextField(AppStrings.get(R.string.phs2_197), form.sdkMin) { form.sdkMin = it }
-            FormTextField(AppStrings.get(R.string.phs2_198), form.sdkMax) { form.sdkMax = it }
-            FormTextField(AppStrings.get(R.string.phs2_199), form.patchBefore) { form.patchBefore = it }
-            Spacer(Modifier.height(6.dp))
-            FormSwitch(AppStrings.get(R.string.phs2_200), form.requiresRoot) { form.requiresRoot = it }
-            FormSwitch(AppStrings.get(R.string.phs2_201), form.requiresBootloaderUnlocked) { form.requiresBootloaderUnlocked = it }
-            FormSwitch(AppStrings.get(R.string.phs2_202), form.confirmedWorking) { form.confirmedWorking = it }
-            Spacer(Modifier.height(8.dp))
-            GattaTextButton(
-                text = AppStrings.get(R.string.phs2_203),
-                enabled = !anyBusy && form.id.isNotBlank(),
-                onClick = onSave,
-            )
-        }
-    }
-}
-
-@Composable
-private fun FormTextField(label: String, value: String, onValue: (String) -> Unit) {
-    TextField(
-        value = value,
-        onValueChange = onValue,
-        label = label,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-    )
-}
-
-@Composable
-private fun ChipRow(options: List<String>, selected: String, onSelect: (String) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        options.forEach { option ->
-            GattaChoiceChip(
-                text = option,
-                selected = option == selected,
-                onClick = { onSelect(option) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun FormSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        GattaSwitch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-@Composable
-private fun ManualRow(
-    entry: VulnDb.VulnEntry,
-    armed: Boolean,
-    anyBusy: Boolean,
-    onDelete: () -> Unit,
-) {
-    GattaPreference(
-        title = entry.title,
-        summary = buildString {
-            append(entry.id)
-            if (entry.confirmedWorking) append(AppStrings.get(R.string.phs2_204))
-            entry.addedAt?.let { append(" · $it") }
-        },
-        endActions = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StatePill(text = entry.severity, tint = severityColor(entry.severity))
-                GattaTextButton(
-                    text = if (armed) AppStrings.get(R.string.phs2_205) else AppStrings.get(R.string.phs2_206),
-                    enabled = !anyBusy,
-                    onClick = onDelete,
-                )
-            }
-        },
-    )
 }

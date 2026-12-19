@@ -27,7 +27,6 @@ internal object AgentHomeActionHandler {
             is AgentHomeAction.SteerQueuedMessage -> { requestExecutionNotifications(); agentState.steerQueuedMessage(action.id) }
             is AgentHomeAction.RecallQueuedMessage -> agentState.recallQueuedMessage(action.id, action.currentDraftText)
             is AgentHomeAction.PrefillInput -> agentState.prefillInput(action.text)
-    is AgentHomeAction.PenetrationModeChanged -> agentState.setPenetrationMode(action.enabled)
             is AgentHomeAction.RemoveQueuedMessage -> agentState.removeQueuedMessage(action.id)
             AgentHomeAction.StopRun -> agentState.stopCurrentRun()
             is AgentHomeAction.ImageAttached -> agentState.attachImage(action.uri)
@@ -58,6 +57,8 @@ internal object AgentHomeActionHandler {
             AgentHomeAction.OpenSystemEnhance -> pushRoute(AppRoute.SystemEnhance)
             AgentHomeAction.OpenSettings -> pushRoute(AppRoute.Settings)
             AgentHomeAction.OpenBrowser -> openConversationBrowser()
+            is AgentHomeAction.OpenConversation -> agentState.selectConversation(action.conversationId)
+            AgentHomeAction.AcceptPendingHandoff -> agentState.acceptPendingHandoff()
             AgentHomeAction.ExpandRunTrace -> Unit
         }
     }

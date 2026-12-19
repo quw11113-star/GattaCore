@@ -99,6 +99,13 @@ internal class AgentRuntimeSession(
             controller.steer(text)
         }
 
+    /** 仅向底层循环注入系统异步汇报，不触发 UserSupplementReceived，不写入用户补充列表。 */
+    fun steerSystem(text: String): Boolean =
+        lock.withLock {
+            if (state != State.RUNNING || operation != AgentRuntimeWire.OP_CHAT) return false
+            controller.steerSystem(text)
+        }
+
     fun <T : AgentEvent> steer(
         text: String,
         eventFactory: () -> T,

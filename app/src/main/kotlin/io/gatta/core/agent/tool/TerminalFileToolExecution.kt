@@ -54,6 +54,10 @@ internal class TerminalFileToolExecution(
                 else terminalController.executeTool(name, args),
             )
             in AgentFileToolCatalog.names -> textResult(terminalController.fileTool(name, args))
+            GdriveRcloneTool.NAME -> GdriveRcloneTool.execute(
+                runTerminal = { toolName, toolArgs -> textResult(terminalController.executeTool(toolName, toolArgs)) },
+                args = args,
+            )
             else -> textResult(errorResult("UNKNOWN_TOOL", "未知工具：$name"))
         }
     }

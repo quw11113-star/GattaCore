@@ -1,8 +1,8 @@
 # 语音识别与播报
 
-Gatta 的「设置 → 语音」分别配置语音识别（ASR）与语音播报（TTS）。云端识别由 Gatta 自行录音并调用用户配置的服务，不依赖设备预装识别引擎，也不需要 Root。升级后仍默认使用系统识别，播报与助手自动播报默认关闭。
+GattaCore 的「设置 → 语音」分别配置语音识别（ASR）与语音播报（TTS）。云端识别由 GattaCore 自行录音并调用用户配置的服务，不依赖设备预装识别引擎，也不需要 Root。升级后仍默认使用系统识别，播报与助手自动播报默认关闭。
 
-在「语音识别」页关闭「启用语音识别」并保存，即可停用 Gatta 内置语音输入。聊天和助手浮窗隐藏麦克风入口，不再启动系统识别器或云端录音；原有服务、凭据和识别参数会保留，重新开启后继续使用。输入法自己的语音输入及 Gatta 的语音播报不受此开关影响。
+在「语音识别」页关闭「启用语音识别」并保存，即可停用 GattaCore 内置语音输入。聊天和助手浮窗隐藏麦克风入口，不再启动系统识别器或云端录音；原有服务、凭据和识别参数会保留，重新开启后继续使用。输入法自己的语音输入及 GattaCore 的语音播报不受此开关影响。
 
 ## 使用方式
 
@@ -10,7 +10,7 @@ Gatta 的「设置 → 语音」分别配置语音识别（ASR）与语音播报
 - **助手浮窗**：识别结果直接发起提问。千问实时、豆包流式与系统识别在停顿后自动发送，停顿时长可选 1、1.5、2（默认）或 3 秒，也可关闭；千问短音频与文件转写需点击完成。长按麦克风进入按住说话，期间停顿不会发送，松手发送，手指移出按钮取消。回答下方提供朗读按钮。
 - **文字唤醒**：关闭语音识别后，全局唤醒先播放入场光效，再让文字输入栏淡入并轻微上移，显现完成后才聚焦并请求键盘，可直接使用输入法语音输入。空输入时显示不可点击的发送按钮；输入法收起后也不会重新启动识别。各阶段通过动画完成回调衔接，键盘升降期间由布局阶段的 Insets 保持输入栏与键盘同步。用户提前点击输入框会接管输入，关闭浮窗会取消后续自动聚焦；键盘自身的动画速度由系统和输入法决定。
 - **智能纠错**：开启后，识别结果在交付前用当前对话模型做一次不带工具的保守校对，只修正同音字和被识别成中文谐音的英文术语，不改写正确内容。纠错最多等待 8 秒；未配置对话模型、请求失败、超时或输出长度异常时直接使用原始识别结果。聊天听写与浮窗都生效，会增加少量延迟和模型费用。
-- **回答播报**：聊天回答可手动朗读；朗读期间退到后台或锁屏会继续播放，通知栏显示「Gatta 正在朗读」并可停止，离开聊天页才结束。在聊天页「更多」菜单中开启自动朗读后，每轮回答正常结束时自动朗读这一轮的最终回答；停止或失败的回合、切换会话与打开历史都不会补读，关闭开关会停止正在进行的朗读。开启「助手自动播报回答」后，仅播报浮窗中语音提问的成功最终回答，不读取思考、工具日志或代码块。
+- **回答播报**：聊天回答可手动朗读；朗读期间退到后台或锁屏会继续播放，通知栏显示「GattaCore 正在朗读」并可停止，离开聊天页才结束。在聊天页「更多」菜单中开启自动朗读后，每轮回答正常结束时自动朗读这一轮的最终回答；停止或失败的回合、切换会话与打开历史都不会补读，关闭开关会停止正在进行的朗读。开启「助手自动播报回答」后，仅播报浮窗中语音提问的成功最终回答，不读取思考、工具日志或代码块。
 - **取消与退出**：点击取消、开始新的录音、隐藏或关闭所属页面会终止音频任务；耳机断开、熄屏或播放失去音频焦点也会停止。因 GUI 操作隐藏浮窗后完成的任务只保留文字，不补播，不自动继续监听。
 
 聊天页「更多」菜单提供「开启自动朗读」或「关闭自动朗读」，通过扬声器与静音图标辅助区分当前状态；未配置播报服务时隐藏该菜单项。
@@ -43,7 +43,7 @@ Gemini 与 MiniMax 的模型选项及默认值以 `data/model/SpeechSettings.kt`
 
 Gemini 使用 Google AI Studio 的原生语音接口，需要账号、地区与模型权限支持；它负责朗读已有回答，不创建 Live 对话会话，请求关闭服务端交互存储。MiniMax 默认连接中国站，海外账号需改为对应站点。自定义地址填写服务根地址，可包含网关前缀，但必须支持所选服务的原生协议；聊天模型兼容地址不能直接作为语音地址。
 
-豆包高级设置可修改资源 ID、服务根地址，或启用旧版 App ID＋Access Token 鉴权。旧版配置的 Access Token 填在对应的凭据输入框。自定义音色应填写所选模型支持的音色 ID，不会在 Gatta 内创建或复刻音色。
+豆包高级设置可修改资源 ID、服务根地址，或启用旧版 App ID＋Access Token 鉴权。旧版配置的 Access Token 填在对应的凭据输入框。自定义音色应填写所选模型支持的音色 ID，不会在 GattaCore 内创建或复刻音色。
 
 表单需点击「保存」。识别测试与音色试听使用当前草稿调用正式链路，不自动保存，也不自动开始。测试和试听可能产生对应服务费用。
 
@@ -51,7 +51,7 @@ Gemini 使用 Google AI Studio 的原生语音接口，需要账号、地区与�
 
 文件转写使用自有 OSS 私有对象，不使用百炼临时上传服务。录音存储页填写地域、标准地域 Endpoint、Bucket、目录前缀及专用 RAM 用户的 AccessKey。凭据应具备该目录下的 `PutObject`、`GetObject`、`DeleteObject` 权限，并允许将对象 ACL 设置为 private。
 
-Gatta 上传 WAV 后生成有效期 15 分钟的读取签名 URL，向百炼提交异步任务，每 1.5 秒查询一次，整个上传与转写流程最多等待 5 分钟。结果 JSON 下载不携带百炼认证头。
+GattaCore 上传 WAV 后生成有效期 15 分钟的读取签名 URL，向百炼提交异步任务，每 1.5 秒查询一次，整个上传与转写流程最多等待 5 分钟。结果 JSON 下载不携带百炼认证头。
 
 上传前先记录待清理对象；成功、失败及取消后尝试删除。删除失败保留记录，下次主进程启动时有界重试。上传结果不确定时，即使立即删除成功仍保留一次恢复清理记录，以处理取消与远端上传完成的竞争。恢复清理不删除当前进程仍在使用的录音。
 
@@ -59,7 +59,7 @@ Gatta 上传 WAV 后生成有效期 15 分钟的读取签名 URL，向百炼提�
 
 ## 实现边界
 
-- `SpeechInputController` 统一管理 start、finish、cancel 和一次性结果交付。系统服务适配沿用 `GattaSpeechInput`；独立进程 `GattaRecognitionService` 仍只负责系统兼容桥接，不向其他应用开放云端凭据。
+- `SpeechInputController` 统一管理 start、finish、cancel 和一次性结果交付。系统服务适配沿用 `ClaudeSpeechInput`；独立进程 `ClaudeRecognitionService` 仍只负责系统兼容桥接，不向其他应用开放云端凭据。
 - `SpeechRecorder` 采集 16 kHz、单声道 PCM16。录音只暂存在内存中，文件接口封装 WAV；实时发送队列和响应解析均有限额，背压失败明确返回，不静默丢帧。
 - 千问实时协议通过 `text + stash` 替换当前 item 预览，以 completed 为最终文字，等待 session.finished 后结束。自动发送的停顿时长同时作为千问 `silence_duration_ms` 与豆包 `end_window_size`，由服务端判定说完；系统识别通过 `RecognizerIntent` 静音时长提示传递，服务可以忽略。不自动发送时沿用 800 ms 断句，只影响预览分段。豆包使用专用二进制 codec，支持 Gzip、头扩展和最终包标记，不能套用 JSON WebSocket。
 - `SpeechPlaybackController` 负责合成与播放，`SpeechAudioLease` 协调本进程录音、播放和音频焦点。TTS 正文使用 GFM AST 提取可读文字，按句分块，使用 24 kHz PCM16 顺序播放。千问与豆包优先把整篇放进一个流式合成会话（千问实时 WebSocket 的 server_commit 模式，或豆包双向流式的单个 session）；豆包使用 `DoubaoTtsCodec` 处理带事件号与会话 ID 的二进制帧。这两家的流式会话在出声前失败时回落到同服务的逐段请求；出声后再失败直接报错，不从头重读。
@@ -88,7 +88,7 @@ Gatta 上传 WAV 后生成有效期 15 分钟的读取签名 URL，向百炼提�
 `SYSTEM` TTS provider 使用 Android `TextToSpeech` API，随系统 `tts_default_synth` 选择设备引擎；在 Samsung One UI 上可以使用 Samsung TTS（`com.samsung.SMT`）。不硬编码三星私有 Binder/API，因此 ColorOS、One UI 和其他 Android ROM 均走公开 TTS 合同。用户仍在系统语音设置里选择引擎、语言与安装语音数据；应用分句排队播报，使用现有音频焦点/音量设置，朗读结束或取消时 stop + shutdown 引擎。此适配目前只完成编译验证；Samsung 实机的出声与取消行为需安装后实测。
 ## System and on-device ASR
 
-`SYSTEM` follows Android's configured `voice_recognition_service`. `SYSTEM_ON_DEVICE` explicitly calls Android's on-device `SpeechRecognizer` and never falls back to the configured network recognizer. If the selected service reports that the current locale's on-device language pack is supported but not installed, Gatta offers an explicit download action through the Android model-download API. The model is downloaded and maintained by the installed Android recognition service, not bundled inside the APK; language availability and actual offline support remain provider-dependent. If online System ASR returns a network error, the settings test offers a one-tap switch to the on-device path; the user must retry and save their selection.
+`SYSTEM` follows Android's configured `voice_recognition_service`. `SYSTEM_ON_DEVICE` explicitly calls Android's on-device `SpeechRecognizer` and never falls back to the configured network recognizer. If the selected service reports that the current locale's on-device language pack is supported but not installed, GattaCore offers an explicit download action through the Android model-download API. The model is downloaded and maintained by the installed Android recognition service, not bundled inside the APK; language availability and actual offline support remain provider-dependent. If online System ASR returns a network error, the settings test offers a one-tap switch to the on-device path; the user must retry and save their selection.
 
 On the current Samsung One UI device the secure setting points to Google's `GoogleTTSRecognitionService`, while Samsung TTS is a separate text-to-speech engine. Selecting Samsung TTS does not change ASR. Validate actual offline recognition after the service reports model installation; a successful download callback alone is not proof of offline recognition.
 ## 本机离线 ASR（SenseVoice Small int8 + Silero VAD）

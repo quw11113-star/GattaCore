@@ -24,6 +24,12 @@ internal data class ConversationEntity(
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /** 会话最近使用的本地 Model.id；null 表示跟随默认模型。 */
     @ColumnInfo(name = "model_id") val modelId: String? = null,
+    /** 接力链上一棒会话 ID；null 表示普通起点会话。 */
+    @ColumnInfo(name = "parent_conversation_id") val parentConversationId: String? = null,
+    /** 当前会话在接力链中的深度（起点为 0）。 */
+    @ColumnInfo(name = "handoff_depth", defaultValue = "0") val handoffDepth: Int = 0,
+    /** 本会话承接的结构化交接单 JSON。 */
+    @ColumnInfo(name = "handoff_brief_json", defaultValue = "''") val handoffBriefJson: String = "",
 )
 
 internal data class ConversationMetadata(
@@ -37,6 +43,9 @@ internal data class ConversationMetadata(
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     @ColumnInfo(name = "model_id") val modelId: String? = null,
+    @ColumnInfo(name = "parent_conversation_id") val parentConversationId: String? = null,
+    @ColumnInfo(name = "handoff_depth") val handoffDepth: Int = 0,
+    @ColumnInfo(name = "handoff_brief_json") val handoffBriefJson: String = "",
 )
 
 /** 会话侧栏只读取定长预览，不读取上下文、角色卡与修订正文。 */

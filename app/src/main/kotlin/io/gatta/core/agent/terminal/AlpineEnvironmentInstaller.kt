@@ -415,6 +415,7 @@ internal data class InstallerCommandResult(
 
 internal object InstallerShellRunner {
     private const val MAX_OUTPUT_BYTES = 64 * 1024
+    private const val MAX_PROGRESS_LINE_CHARS = 240
 
     suspend fun run(
         command: String,
@@ -422,6 +423,7 @@ internal object InstallerShellRunner {
         environment: TerminalEnvironment,
         linuxRootfsPath: String? = null,
         identity: String? = null,
+        onOutputLine: ((String) -> Unit)? = null,
     ): InstallerCommandResult = runInterruptible(Dispatchers.IO) {
         val supervisor = ShellProcessSupervisor()
         val process = supervisor.startShellProcess(
@@ -436,6 +438,7 @@ internal object InstallerShellRunner {
             runCatching {
                 process.inputStream.use { input ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    val lineBuffer = StringBuilder()
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
@@ -443,6 +446,22 @@ internal object InstallerShellRunner {
                             val remaining = (MAX_OUTPUT_BYTES - output.size()).coerceAtLeast(0)
                             if (remaining > 0) output.write(buffer, 0, count.coerceAtMost(remaining))
                         }
+                        if (onOutputLine != null) {
+                            val chunk = buffer.decodeToString(0, count)
+                            for (ch in chunk) {
+                                if (ch == '\n' || ch == '\r') {
+                                    val line = lineBuffer.toString().trim()
+                                    lineBuffer.setLength(0)
+                                    if (line.isNotEmpty()) runCatching { onOutputLine(line) }
+                                } else if (lineBuffer.length < MAX_PROGRESS_LINE_CHARS) {
+                                    lineBuffer.append(ch)
+                                }
+                            }
+                        }
+                    }
+                    if (onOutputLine != null && lineBuffer.isNotEmpty()) {
+                        val tail = lineBuffer.toString().trim()
+                        if (tail.isNotEmpty()) runCatching { onOutputLine(tail) }
                     }
                 }
             }

@@ -18,6 +18,7 @@ internal data class PackageProfileInstallProgress(
     val stage: PackageProfileInstallStage,
     val downloadedBytes: Long = 0,
     val totalBytes: Long = 0,
+    val detail: String = "",
 )
 
 internal sealed interface PackageProfileInstallResult {
@@ -27,7 +28,7 @@ internal sealed interface PackageProfileInstallResult {
     /** 依赖的 profile 尚未安装，按依赖链先装它。 */
     data class DependencyMissing(val profileId: String) : PackageProfileInstallResult
     data object Installed : PackageProfileInstallResult
-    data class Failed(val stage: PackageProfileInstallStage) : PackageProfileInstallResult
+    data class Failed(val stage: PackageProfileInstallStage, val detail: String = "") : PackageProfileInstallResult
 }
 
 internal data class LinuxPackageSpec(
@@ -120,19 +121,26 @@ internal object LinuxPackageProfiles {
     )
 
     /**
-     * 洋葱中转：在本机起一个本地 SOCKS 出口，经多跳中转转发流量。
-     * 台账走可插拔传输（snowflake 打洞），直连不通时自动换出口；
-     * 只监听回环地址，不对外暴露端口。
+     * 洋葱中转：安装 tor 与辅助脚本并写入持久化 torrc 模板。
+     * 注意：安装阶段绝不联网拨号或挂起等待 bootstrap（那会因网络阻断/管道继承导致安装卡死或超时失败）；
+     * 实际拉起链路留到真正调用 `onion_status` / `onion_fetch` 或手动执行 `onion-up` 时进行。
      */
-    private const val ONION_SUFFIX =
-        "printf '#!/bin/sh\\nexec curl --socks5-hostname 127.0.0.1:9050 \"\\$@\"\\n' > /usr/local/bin/onion\n" +
-            "printf '#!/bin/sh\\nnohup tor -f /tmp/onion/torrc >/tmp/onion/tor.out 2>&1 &\n' > /usr/local/bin/onion-up\n" +
-            "chmod 755 /usr/local/bin/onion /usr/local/bin/onion-up\n" +
+    private const val ONION_TORRC_TEMPLATE_PATH = "/usr/local/share/gatta/onion-torrc"
+
+    private const val ONION_SUFFIX_COMMON =
+        "mkdir -p /usr/local/share/gatta /tmp/onion\n" +
+            "cp -f /tmp/onion/torrc $ONION_TORRC_TEMPLATE_PATH\n" +
+            "printf '#!/bin/sh\\nexec curl --socks5-hostname 127.0.0.1:9050 \"\$@\"\\n' > /usr/local/bin/onion\n" +
+            "cat > /usr/local/bin/onion-up <<'UP_EOF'\n" +
+            "#!/bin/sh\n" +
             "mkdir -p /tmp/onion\n" +
-            "(nohup tor -f /tmp/onion/torrc >/tmp/onion/tor.out 2>&1 &) ; sleep 1\n" +
-            "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 5; " +
-            "curl -s -m 8 --socks5-hostname 127.0.0.1:9050 https://check.torproject.org/api/ip " +
-            "2>/dev/null | grep -q '\"IsTor\":true' && break; done"
+            "if [ ! -f /tmp/onion/torrc ] && [ -f $ONION_TORRC_TEMPLATE_PATH ]; then\n" +
+            "  cp -f $ONION_TORRC_TEMPLATE_PATH /tmp/onion/torrc\n" +
+            "fi\n" +
+            "nohup tor -f /tmp/onion/torrc </dev/null >/tmp/onion/tor.out 2>&1 &\n" +
+            "UP_EOF\n" +
+            "chmod 755 /usr/local/bin/onion /usr/local/bin/onion-up\n" +
+            "command -v tor >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 && test -x /usr/local/bin/onion"
 
     private const val ONION_SETUP_DIRECT =
         "mkdir -p /tmp/onion\n" +
@@ -142,7 +150,7 @@ internal object LinuxPackageProfiles {
             "DataDirectory /tmp/onion/data\n" +
             "Log notice file /tmp/onion/tor.log\n" +
             "RCEOF\n" +
-            ONION_SUFFIX
+            ONION_SUFFIX_COMMON
 
     private const val ONION_SETUP_BRIDGED =
         "mkdir -p /tmp/onion\n" +
@@ -159,7 +167,7 @@ internal object LinuxPackageProfiles {
             "-ice stun:stun.l.google.com:19302,stun:stun.nextcloud.com:443\n" +
             "Bridge snowflake 192.0.2.3:80\n" +
             "RCEOF\n" +
-            ONION_SUFFIX
+            ONION_SUFFIX_COMMON + " && command -v snowflake-client >/dev/null 2>&1"
 
     val ONION = LinuxPackageProfile(
         id = "onion",
@@ -176,13 +184,68 @@ internal object LinuxPackageProfiles {
             ),
         ),
     )
+    /**
+     * 谷歌云盘 / rclone：纯 POSIX sh 封装，避免额外拉取 python3，也避免在 App 进程直接写 root 属主的 rootfs。
+     */
+    private const val RCLONE_SETUP_SCRIPT =
+        "cat > /usr/local/bin/gdrive-rclone <<'RCLONE_WRAPPER'\n" +
+            "#!/bin/sh\n" +
+            "set -eu\n" +
+            "if ! command -v rclone >/dev/null 2>&1; then\n" +
+            "  echo 'rclone is not installed' >&2\n" +
+            "  exit 127\n" +
+            "fi\n" +
+            "action=\"\${1:-}\"\n" +
+            "if [ -z \"\$action\" ]; then\n" +
+            "  echo 'usage: gdrive-rclone <action> [--recursive] [--size-only] [paths...]' >&2\n" +
+            "  exit 2\n" +
+            "fi\n" +
+            "shift\n" +
+            "recursive=0\n" +
+            "size_only=0\n" +
+            "p1=''\n" +
+            "p2=''\n" +
+            "argc=0\n" +
+            "for arg in \"\$@\"; do\n" +
+            "  case \"\$arg\" in\n" +
+            "    --recursive) recursive=1 ;;\n" +
+            "    --size-only) size_only=1 ;;\n" +
+            "    *) argc=\$((argc + 1)); if [ \"\$argc\" -eq 1 ]; then p1=\"\$arg\"; elif [ \"\$argc\" -eq 2 ]; then p2=\"\$arg\"; else echo 'too many path arguments' >&2; exit 2; fi ;;\n" +
+            "  esac\n" +
+            "done\n" +
+            "case \"\$action\" in\n" +
+            "  listremotes) [ \"\$argc\" -eq 0 ] || { echo 'listremotes takes no paths' >&2; exit 2; }; exec rclone listremotes ;;\n" +
+            "  list)\n" +
+            "    [ \"\$argc\" -eq 1 ] || { echo 'list requires exactly 1 path' >&2; exit 2; }\n" +
+            "    if [ \"\$recursive\" -eq 1 ]; then exec rclone lsf --recursive \"\$p1\"; else exec rclone lsf --max-depth 1 \"\$p1\"; fi ;;\n" +
+            "  copy|sync)\n" +
+            "    [ \"\$argc\" -eq 2 ] || { echo \"\$action requires exactly 2 paths\" >&2; exit 2; }\n" +
+            "    exec rclone \"\$action\" --transfers 4 --checkers 4 \"\$p1\" \"\$p2\" ;;\n" +
+            "  check)\n" +
+            "    [ \"\$argc\" -eq 2 ] || { echo 'check requires exactly 2 paths' >&2; exit 2; }\n" +
+            "    if [ \"\$size_only\" -eq 1 ]; then exec rclone check --size-only \"\$p1\" \"\$p2\"; else exec rclone check \"\$p1\" \"\$p2\"; fi ;;\n" +
+            "  delete|mkdir|about)\n" +
+            "    [ \"\$argc\" -eq 1 ] || { echo \"\$action requires exactly 1 path\" >&2; exit 2; }\n" +
+            "    exec rclone \"\$action\" \"\$p1\" ;;\n" +
+            "  *) echo \"unsupported rclone action: \$action\" >&2; exit 2 ;;\n" +
+            "esac\n" +
+            "RCLONE_WRAPPER\n" +
+            "chmod 755 /usr/local/bin/gdrive-rclone\n" +
+            "command -v rclone >/dev/null 2>&1 && test -x /usr/local/bin/gdrive-rclone"
+
     val RCLONE = LinuxPackageProfile(
         id = "rclone",
         markerName = AlpineEnvironmentPaths.RCLONE_TOOLS_MARKER,
         revision = AlpineEnvironmentPaths.RCLONE_TOOLS_REVISION,
         specs = mapOf(
-            LinuxDistribution.ALPINE to LinuxPackageSpec(packages = listOf("rclone", "python3")),
-            LinuxDistribution.DEBIAN to LinuxPackageSpec(packages = listOf("rclone", "python3")),
+            LinuxDistribution.ALPINE to LinuxPackageSpec(
+                packages = listOf("rclone"),
+                setupScript = RCLONE_SETUP_SCRIPT,
+            ),
+            LinuxDistribution.DEBIAN to LinuxPackageSpec(
+                packages = listOf("rclone"),
+                setupScript = RCLONE_SETUP_SCRIPT,
+            ),
         ),
     )
 
@@ -222,7 +285,10 @@ internal class LinuxPackageProfileInstaller(
     private suspend fun installLocked(
         onProgress: suspend (PackageProfileInstallProgress) -> Unit,
     ): PackageProfileInstallResult = withContext(Dispatchers.IO) {
-        if (isReady()) return@withContext PackageProfileInstallResult.AlreadyReady
+        if (isReady()) {
+            syncInstalledProfileFlags()
+            return@withContext PackageProfileInstallResult.AlreadyReady
+        }
         onProgress(PackageProfileInstallProgress(PackageProfileInstallStage.CHECKING))
         if (!LinuxEnvironmentPaths.rootfsReady(rootfs.absolutePath) ||
             !File(rootfs, AlpineEnvironmentPaths.COMMON_TOOLS_MARKER).isFile
@@ -262,39 +328,54 @@ internal class LinuxPackageProfileInstaller(
             LinuxDistribution.DEBIAN -> "/usr/local/bin/gatta-apt"
         }
         onProgress(PackageProfileInstallProgress(PackageProfileInstallStage.INSTALLING))
-        if (profile == LinuxPackageProfiles.RCLONE) {
-            val helper = File(rootfs, "usr/local/lib/gatta/gdrive_rclone.py")
-            try {
-                helper.parentFile?.mkdirs()
-                context.assets.open("linux/gdrive_rclone.py").use { input -> helper.outputStream().use(input::copyTo) }
-            } catch (_: Exception) {
-                return@withContext PackageProfileInstallResult.Failed(PackageProfileInstallStage.INSTALLING)
-            }
-            val command = "set -e\n$packageHelper install ${spec.packages.joinToString(" ")}\n" +
-                "mkdir -p /usr/local/lib/gatta\n" +
-                "cat > /usr/local/bin/gdrive-rclone <<'RCLONE_WRAPPER'\n#!/bin/sh\nexec python3 /usr/local/lib/gatta/gdrive_rclone.py \"\$@\"\nRCLONE_WRAPPER\n" +
-                "chmod 755 /usr/local/bin/gdrive-rclone\n" +
-                "cat > /${profile.markerName} <<'PROFILE_MARKER'\nprofile=${profile.revision}\nPROFILE_MARKER\n" +
-                "chmod 0644 /${profile.markerName}"
-            val result = InstallerShellRunner.run(command, INSTALL_TIMEOUT_SECONDS, distribution.terminalEnvironment, linuxRootfsPath = rootfs.absolutePath)
-            if (result.exitCode != 0) return@withContext PackageProfileInstallResult.Failed(PackageProfileInstallStage.INSTALLING)
-            onProgress(PackageProfileInstallProgress(PackageProfileInstallStage.COMPLETE))
-            return@withContext PackageProfileInstallResult.Installed
-        }
         if (spec.packages.isNotEmpty()) {
+            val pkgList = spec.packages.joinToString(", ")
+            onProgress(
+                PackageProfileInstallProgress(
+                    stage = PackageProfileInstallStage.DOWNLOADING,
+                    detail = "正在更新软件源并下载组件（$pkgList）…",
+                ),
+            )
+            var lastEmitMs = 0L
             val installResult = InstallerShellRunner.run(
                 command = "$packageHelper install ${spec.packages.joinToString(" ")}",
                 timeoutSeconds = INSTALL_TIMEOUT_SECONDS,
                 environment = distribution.terminalEnvironment,
                 linuxRootfsPath = rootfs.absolutePath,
+                onOutputLine = { rawLine ->
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - lastEmitMs < PROGRESS_THROTTLE_MS) return@run
+                    val hint = summarizeInstallerLine(rawLine) ?: return@run
+                    lastEmitMs = nowMs
+                    kotlinx.coroutines.runBlocking {
+                        onProgress(
+                            PackageProfileInstallProgress(
+                                stage = PackageProfileInstallStage.DOWNLOADING,
+                                detail = hint,
+                            ),
+                        )
+                    }
+                },
             )
             if (installResult.exitCode != 0) {
+                val detail = formatFailureDetail(installResult)
+                AndroidAgentLogger.warn(
+                    "Package profile action=install distribution=${distribution.wireName} profile=${profile.id} " +
+                        "exitCode=${installResult.exitCode} detail=$detail",
+                )
                 return@withContext PackageProfileInstallResult.Failed(
-                    PackageProfileInstallStage.INSTALLING,
+                    stage = PackageProfileInstallStage.DOWNLOADING,
+                    detail = detail,
                 )
             }
         }
 
+        onProgress(
+            PackageProfileInstallProgress(
+                stage = PackageProfileInstallStage.INSTALLING,
+                detail = "正在写入配置并校验可执行组件…",
+            ),
+        )
         val activateCommand = buildString {
             append("set -e\n")
             spec.setupScript?.let { script -> append(script).append('\n') }
@@ -316,15 +397,59 @@ internal class LinuxPackageProfileInstaller(
                 "exitCode=${result.exitCode} outputChars=${result.output.length}",
         )
         if (result.exitCode != 0) {
-            return@withContext PackageProfileInstallResult.Failed(PackageProfileInstallStage.INSTALLING)
+            return@withContext PackageProfileInstallResult.Failed(
+                stage = PackageProfileInstallStage.INSTALLING,
+                detail = formatFailureDetail(result),
+            )
         }
 
+        syncInstalledProfileFlags()
         onProgress(PackageProfileInstallProgress(PackageProfileInstallStage.COMPLETE))
         PackageProfileInstallResult.Installed
     }
 
+    private fun syncInstalledProfileFlags() {
+        if (profile == LinuxPackageProfiles.ONION) {
+            runCatching {
+                io.gatta.core.config.Prefs.localAgentPreferences()
+                    ?.edit()
+                    ?.putBoolean(io.gatta.core.config.Prefs.Keys.AGENT_ONION_TOOLS, true)
+                    ?.apply()
+            }
+        }
+    }
+
+    private fun summarizeInstallerLine(line: String): String? {
+        val clean = line.trim()
+        if (clean.isEmpty()) return null
+        return when {
+            clean.startsWith("Get:") ||
+                clean.startsWith("Hit:") ||
+                clean.startsWith("Fetching") ||
+                clean.startsWith("Downloading") ||
+                clean.startsWith("Unpacking") ||
+                clean.startsWith("Setting up") ||
+                clean.startsWith("Installing") ||
+                clean.startsWith("(") && clean.contains("Installing") -> clean.take(120)
+            else -> null
+        }
+    }
+
+    private fun formatFailureDetail(result: InstallerCommandResult): String {
+        if (result.exitCode == -2) return "执行超时（超过 ${INSTALL_TIMEOUT_SECONDS} 秒），请检查网络或切换镜像源后重试"
+        val tail = result.output.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+            .takeLast(3)
+            .joinToString(" | ")
+            .take(200)
+        return if (tail.isNotEmpty()) tail else "exit=${result.exitCode}"
+    }
+
     companion object {
         private const val INSTALL_TIMEOUT_SECONDS = 600L
+        private const val PROGRESS_THROTTLE_MS = 400L
         private val installMutex = Mutex()
     }
 }

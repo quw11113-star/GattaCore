@@ -73,6 +73,7 @@ class GattaApp : Application(), XposedServiceHelper.OnServiceListener {
         // 后台子任务调度器随进程起来：进程被系统冷启动（没有 Activity）时也能恢复排队任务，
         // 不会等到用户点开对话页才把队列捡起来。
         SubagentTaskRuntime.start(this)
+        io.gatta.core.agent.taskqueue.LongTaskOrchestrator.start(this)
         SettingsDataStore.init(this)
         val predictiveBackEnabled = runBlocking(Dispatchers.IO) {
             AppearanceSettingsRepository.settings().predictiveBackEnabled

@@ -70,7 +70,7 @@ internal fun GattaTextButton(
     minHeight = minHeight,
     colors = colors,
     insideMargin = insideMargin,
-    textStyle = textStyle ?: InstrumentType.monoBody.copy(fontWeight = FontWeight.SemiBold),
+    textStyle = textStyle ?: InstrumentType.label.copy(fontWeight = FontWeight.SemiBold),
     interactionSource = interactionSource,
     indication = indication,
 )
@@ -149,22 +149,22 @@ internal fun GattaSwitch(
     val haptic = LocalHapticFeedback.current
     val trackColor by animateColorAsState(
         targetValue = if (checked) palette.accentSoft else palette.code,
-        animationSpec = tween(180),
+        animationSpec = tween(180, easing = InstrumentMotion.Emphasized),
         label = "gatta_switch_track",
     )
     val borderColor by animateColorAsState(
         targetValue = if (checked) palette.accent else palette.lineStrong,
-        animationSpec = tween(180),
+        animationSpec = tween(180, easing = InstrumentMotion.Emphasized),
         label = "gatta_switch_border",
     )
     val knobColor by animateColorAsState(
         targetValue = if (checked) palette.accent else palette.textSecondary,
-        animationSpec = tween(180),
+        animationSpec = tween(180, easing = InstrumentMotion.Emphasized),
         label = "gatta_switch_knob",
     )
     val knobOffset by animateDpAsState(
         targetValue = if (checked) 18.dp else 0.dp,
-        animationSpec = tween(200),
+        animationSpec = InstrumentMotion.soft(),
         label = "gatta_switch_offset",
     )
 

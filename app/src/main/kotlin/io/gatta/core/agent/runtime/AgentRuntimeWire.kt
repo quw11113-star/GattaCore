@@ -96,7 +96,6 @@ internal object AgentRuntimeWire {
     private const val KEY_TYPE = "type"
     private const val KEY_RUN_ID = "run_id"
     private const val KEY_PROMPT = "prompt"
-    private const val KEY_PENETRATION_MODE = "penetration_mode"
     private const val KEY_ASSISTANT_SCREEN_CONTEXT = "assistant_screen_context"
     private const val KEY_MODEL_SESSION_ID = "model_session_id"
     private const val KEY_PROVIDER_ID = "provider_id"
@@ -179,8 +178,6 @@ internal object AgentRuntimeWire {
         val operation: String = OP_CHAT,
         val rewriteTargetMessageId: String? = null,
         val assistantScreenContext: String = "",
-        /** 渗透模式：本轮是否注入漏洞库与链式工具。 */
-        val penetrationMode: Boolean = false,
     ) {
         // 旧入口沿用会话 handoff；无持久会话的入口以首个 run 为会话起点。
         val effectiveModelSessionId: String
@@ -259,6 +256,7 @@ internal object AgentRuntimeWire {
         val contextSnapshotRef: String = "",
         val operation: String = OP_CHAT,
         val rewriteTargetMessageId: String? = null,
+        val handoffDirectiveJson: String = "",
     )
 
     data class EntryHandoff(
@@ -326,7 +324,6 @@ internal object AgentRuntimeWire {
         putString(KEY_RUN_ID, request.runId)
         AgentWireText.put(this, KEY_PROMPT, request.prompt, payloadDirectory)
         putString(KEY_ASSISTANT_SCREEN_CONTEXT, request.assistantScreenContext)
-        putBoolean(KEY_PENETRATION_MODE, request.penetrationMode)
         putString(KEY_MODEL_SESSION_ID, request.modelSessionId)
         putString(KEY_PROVIDER_ID, request.config.providerId)
         putString(KEY_PROVIDER_NAME, request.config.providerName)
@@ -467,7 +464,6 @@ internal object AgentRuntimeWire {
                 require(it.isNotBlank() && it.length <= 256) { "Invalid rewrite target" }
             },
             modelSessionId = bundle.getString(KEY_MODEL_SESSION_ID).orEmpty(),
-            penetrationMode = bundle.getBoolean(KEY_PENETRATION_MODE),
             config = AgentModelClient.ModelConfig(
                 providerId = bundle.getString(KEY_PROVIDER_ID).orEmpty(),
                 providerName = bundle.getString(KEY_PROVIDER_NAME).orEmpty(),
@@ -580,6 +576,7 @@ internal object AgentRuntimeWire {
         if (!compactForDrain) AgentWireText.put(this, "complete_result_json", json.encodeToString(this@toBundle), payloadDirectory)
         putString("operation", operation)
         rewriteTargetMessageId?.let { putString("rewrite_target_message_id", it) }
+        if (handoffDirectiveJson.isNotBlank()) putString("handoff_directive_json", handoffDirectiveJson)
         if (compactForDrain && runId.isNotBlank()) {
             putString("context_snapshot_ref", runId)
         } else {
@@ -616,6 +613,7 @@ internal object AgentRuntimeWire {
             contextSnapshotRef = bundle.getString("context_snapshot_ref").orEmpty(),
             operation = bundle.getString("operation") ?: OP_CHAT,
             rewriteTargetMessageId = bundle.getString("rewrite_target_message_id"),
+            handoffDirectiveJson = bundle.getString("handoff_directive_json").orEmpty(),
             runId = bundle.getString(KEY_RUN_ID).orEmpty(),
             ok = bundle.getBoolean(KEY_OK),
             content = bundle.getString(KEY_CONTENT).orEmpty(),

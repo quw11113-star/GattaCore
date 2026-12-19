@@ -211,6 +211,12 @@ internal fun LinuxEnvironmentScreen(
         if (!kimiWebLaunching) {
             kimiWebRunning = kimiWebLauncher.status(selectedDistribution.terminalEnvironment).running
         }
+        if (profileReady[InstallTarget.ONION] == true) {
+            io.gatta.core.config.Prefs.localAgentPreferences()
+                ?.edit()
+                ?.putBoolean(io.gatta.core.config.Prefs.Keys.AGENT_ONION_TOOLS, true)
+                ?.apply()
+        }
     }
     val selectedBaseReady = when (selectedDistribution) {
         LinuxDistribution.ALPINE -> status.state != AlpineEnvironmentState.NOT_INSTALLED
@@ -450,16 +456,13 @@ internal fun LinuxEnvironmentScreen(
                         if (index > 0) GattaPreferenceDivider(hasLeading = false)
                         GattaPreference(
                             title = stringResource(profileUi.titleRes),
-                            summary = if (profileUi.target == InstallTarget.RCLONE && busyTarget == profileUi.target) {
-                                stringResource(R.string.linux_rclone_install_foreground_note)
-                            } else if (busyTarget == profileUi.target) {
-                                profileProgressSummary ?: stringResource(summaryRes)
-                            } else if (ready) {
-                                profileProgressSummary ?: stringResource(summaryRes)
-                            } else if (ready) {
-                                stringResource(readyRes)
-                            } else {
-                                stringResource(summaryRes)
+                            summary = when {
+                                busyTarget == profileUi.target ->
+                                    profileProgressSummary ?: stringResource(summaryRes)
+                                ready ->
+                                    stringResource(readyRes)
+                                else ->
+                                    stringResource(summaryRes)
                             },
                             endActions = {
                                 if (isKimi && kimiWebRunning) {
@@ -582,18 +585,18 @@ private fun DebianInstallProgress.summary(context: Context): String {
 
 private fun PackageProfileInstallProgress.summary(context: Context, profileTitle: String): String =
     when (stage) {
-        PackageProfileInstallStage.CHECKING -> context.getString(R.string.linux_profile_stage_checking)
-        PackageProfileInstallStage.DOWNLOADING -> if (totalBytes > 0L) {
-            context.getString(
+        PackageProfileInstallStage.CHECKING -> detail.ifBlank { context.getString(R.string.linux_profile_stage_checking) }
+        PackageProfileInstallStage.DOWNLOADING -> when {
+            detail.isNotBlank() -> detail
+            totalBytes > 0L -> context.getString(
                 R.string.linux_profile_stage_downloading_percent,
                 profileTitle,
                 (downloadedBytes * 100L / totalBytes).coerceIn(0L, 100L),
             )
-        } else {
-            context.getString(R.string.linux_profile_stage_downloading, profileTitle)
+            else -> context.getString(R.string.linux_profile_stage_downloading, profileTitle)
         }
         PackageProfileInstallStage.INSTALLING ->
-            context.getString(R.string.linux_profile_stage_installing, profileTitle)
+            detail.ifBlank { context.getString(R.string.linux_profile_stage_installing, profileTitle) }
         PackageProfileInstallStage.COMPLETE -> context.getString(R.string.linux_profile_stage_complete)
     }
 
@@ -653,10 +656,13 @@ private fun PackageProfileInstallResult.toMessage(
     }
     PackageProfileInstallResult.Installed ->
         context.getString(R.string.linux_profile_installed, profileTitle)
-    is PackageProfileInstallResult.Failed -> context.getString(
-        R.string.linux_profile_stage_failed,
-        PackageProfileInstallProgress(stage).summary(context, profileTitle),
-    )
+    is PackageProfileInstallResult.Failed -> {
+        val base = context.getString(
+            R.string.linux_profile_stage_failed,
+            PackageProfileInstallProgress(stage).summary(context, profileTitle),
+        )
+        if (detail.isNotBlank()) "$base\n$detail" else base
+    }
 }
 
 private fun ApkAnalysisInstallResult.toMessage(context: Context): String = when (this) {

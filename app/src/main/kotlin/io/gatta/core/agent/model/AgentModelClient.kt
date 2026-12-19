@@ -122,6 +122,8 @@ internal object AgentModelClient {
         onContextSnapshot: (AgentContextSnapshot) -> Unit = {},
         onTranscript: (List<ConversationMessage>) -> Unit = {},
         onTaskStage: (AgentTaskStage) -> Unit = {},
+        handoffCapture: io.gatta.core.agent.handoff.SessionHandoffCapture? = null,
+        healthMonitor: ContextHealthMonitor? = null,
         onEvent: (AgentEvent) -> Unit = {}
     ): ModelResponse.Text {
         config.validate()
@@ -220,8 +222,23 @@ internal object AgentModelClient {
         // Root 授权真正变化时整体重建；其余能力只增不减：短暂不可用的工具仍保留，执行时自行报告错误码。
         var promptRootAvailable = initialCapabilities.rootAvailable
         var publishedTools = tools
+        var cachedCapabilities = initialCapabilities
+        var cachedUnlocked = unlockedToolGroups.toSet()
+        var cachedRouterMode = Prefs.isEnabled(Prefs.Keys.AGENT_TOOL_ROUTING)
+        var cachedFlags = Triple(
+            Prefs.isEnabled(Prefs.Keys.AGENT_PC_CONTROL_TOOLS),
+            Prefs.isEnabled(Prefs.Keys.AGENT_EIGENFLUX_TOOLS),
+            Prefs.isEnabled(Prefs.Keys.AGENT_ONION_TOOLS),
+        )
         fun toolsForRound(): JSONArray {
             val capabilities = capabilitiesProvider()
+            val unlocked = unlockedToolGroups.toSet()
+            val routerMode = Prefs.isEnabled(Prefs.Keys.AGENT_TOOL_ROUTING)
+            val flags = Triple(
+                Prefs.isEnabled(Prefs.Keys.AGENT_PC_CONTROL_TOOLS),
+                Prefs.isEnabled(Prefs.Keys.AGENT_EIGENFLUX_TOOLS),
+                Prefs.isEnabled(Prefs.Keys.AGENT_ONION_TOOLS),
+            )
             if (capabilities.rootAvailable != promptRootAvailable) {
                 val systemMessages = AgentPromptBuilder.buildSystemMessages(
                     config, skillContext, memoryContext, capabilities.rootAvailable, roleplayContext, executionContext,
@@ -231,6 +248,17 @@ internal object AgentModelClient {
                 }
                 promptRootAvailable = capabilities.rootAvailable
                 publishedTools = toolsFor(capabilities)
+                cachedCapabilities = capabilities
+                cachedUnlocked = unlocked
+                cachedRouterMode = routerMode
+                cachedFlags = flags
+                return publishedTools
+            }
+            if (capabilities == cachedCapabilities &&
+                unlocked == cachedUnlocked &&
+                routerMode == cachedRouterMode &&
+                flags == cachedFlags
+            ) {
                 return publishedTools
             }
             val published = toolNames(publishedTools)
@@ -240,6 +268,10 @@ internal object AgentModelClient {
             if (added.isNotEmpty()) {
                 publishedTools = JSONArray(publishedTools.toString()).also { merged -> added.forEach(merged::put) }
             }
+            cachedCapabilities = capabilities
+            cachedUnlocked = unlocked
+            cachedRouterMode = routerMode
+            cachedFlags = flags
             return publishedTools
         }
         val loop = AgentLoop(
@@ -263,36 +295,84 @@ internal object AgentModelClient {
                 if (hookedCall.name == AgentToolGroupRouter.LIST_TOOL_GROUPS) {
                     return@ToolExecutor ToolResult(
                         JSONObject().put("ok", true)
-                            .put("groups", AgentToolGroupRouter.catalogText())
+                            .put("groups", AgentToolGroupRouter.catalogText { slot -> slotAllowedForUnlock(slot, config) })
                             .toString(),
                     )
                 }
                 if (hookedCall.name == AgentToolGroupRouter.USE_TOOL_GROUP) {
-                    val groupKey = hookedArguments.optString("group")
-                    val group = AgentToolGroupRouter.groupOf(groupKey)
-                    if (group == null) {
+                    val requestedKeys = linkedSetOf<String>()
+                    hookedArguments.optJSONArray("groups")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            val key = arr.optString(i).trim()
+                            if (key.isNotEmpty()) requestedKeys += key
+                        }
+                    }
+                    val singleKey = hookedArguments.optString("group").trim()
+                    if (singleKey.isNotEmpty()) requestedKeys += singleKey
+                    if (requestedKeys.isEmpty()) {
                         return@ToolExecutor ToolResult(
-                            JSONObject().put("ok", false).put("code", "UNKNOWN_GROUP")
-                                .put("message", "没有名为 " + groupKey + " 的分组；先调用 list_tool_groups 查看可用 key。")
+                            JSONObject().put("ok", false).put("code", "INVALID_ARGUMENT")
+                                .put("message", "请通过 group 或 groups 传入至少一个分组 key。")
                                 .toString(),
                         )
                     }
-                    val firstTime = unlockedToolGroups.add(group.key)
-                    return@ToolExecutor ToolResult(
-                        JSONObject().put("ok", true)
-                            .put("group", group.key)
-                            .put("title", group.title)
-                            .put("already_unlocked", !firstTime)
-                            .put(
-                                "message",
-                                if (firstTime) {
-                                    "已解锁「" + group.title + "」，本任务内该组工具直接可用。"
-                                } else {
-                                    "「" + group.title + "」此前已解锁，直接调用即可。"
-                                },
-                            )
-                            .toString(),
-                    )
+                    val unknown = mutableListOf<String>()
+                    val disabled = mutableListOf<String>()
+                    val newlyUnlocked = mutableListOf<String>()
+                    val alreadyUnlocked = mutableListOf<String>()
+                    val resolvedGroups = mutableListOf<AgentToolGroupRouter.Group>()
+                    for (key in requestedKeys) {
+                        val group = AgentToolGroupRouter.groupOf(key)
+                        if (group == null) {
+                            unknown += key
+                        } else if (!slotAllowedForUnlock(group.slot, config)) {
+                            disabled += key
+                        } else {
+                            resolvedGroups += group
+                            if (unlockedToolGroups.add(group.key)) newlyUnlocked += group.key
+                            else alreadyUnlocked += group.key
+                        }
+                    }
+                    if (newlyUnlocked.isEmpty() && alreadyUnlocked.isEmpty()) {
+                        return@ToolExecutor ToolResult(
+                            if (disabled.isNotEmpty() && unknown.isEmpty()) {
+                                JSONObject().put("ok", false).put("code", "GROUP_DISABLED")
+                                    .put("disabled", JSONArray(disabled))
+                                    .put("message", "以下工具分组已在用户设置中关闭，无法解锁：${disabled.joinToString(", ")}")
+                                    .toString()
+                            } else {
+                                JSONObject().put("ok", false).put("code", "UNKNOWN_GROUP")
+                                    .put("unknown", JSONArray(unknown))
+                                    .apply { if (disabled.isNotEmpty()) put("disabled", JSONArray(disabled)) }
+                                    .put("message", "没有名为 ${unknown.joinToString(", ")} 的分组；先调用 list_tool_groups 查看可用 key。")
+                                    .toString()
+                            },
+                        )
+                    }
+                    val response = JSONObject()
+                        .put("ok", true)
+                        .put("unlocked", JSONArray(newlyUnlocked))
+                        .put("already_unlocked", JSONArray(alreadyUnlocked))
+                    if (disabled.isNotEmpty()) response.put("disabled", JSONArray(disabled))
+                    if (unknown.isNotEmpty()) response.put("unknown", JSONArray(unknown))
+                    if (requestedKeys.size == 1 && resolvedGroups.size == 1) {
+                        val only = resolvedGroups.single()
+                        response.put("group", only.key)
+                        response.put("title", only.title)
+                        response.put("message", if (newlyUnlocked.isNotEmpty()) {
+                            "已解锁「${only.title}」，本任务内该组工具直接可用。"
+                        } else {
+                            "「${only.title}」此前已解锁，直接调用即可。"
+                        })
+                    } else {
+                        val summaryParts = mutableListOf<String>()
+                        if (newlyUnlocked.isNotEmpty()) summaryParts += "已解锁：${newlyUnlocked.joinToString(", ")}"
+                        if (alreadyUnlocked.isNotEmpty()) summaryParts += "此前已解锁：${alreadyUnlocked.joinToString(", ")}"
+                        if (disabled.isNotEmpty()) summaryParts += "已关闭无法解锁：${disabled.joinToString(", ")}"
+                        if (unknown.isNotEmpty()) summaryParts += "未知分组：${unknown.joinToString(", ")}"
+                        response.put("message", summaryParts.joinToString("；"))
+                    }
+                    return@ToolExecutor ToolResult(response.toString())
                 }
                 val unavailable = AgentToolRequirements.find(hookedCall.name)
                     ?.let { capabilitiesProvider().unavailableCode(hookedCall.name, hookedArguments) }
@@ -348,6 +428,8 @@ internal object AgentModelClient {
                             .put("message", "该工具当前不可用（" + code + "），本次未执行").toString()
                     }
             },
+            handoffCapture = handoffCapture,
+            healthMonitor = healthMonitor,
         )
         val result = try {
             if (compactOnly) loop.compactOnly() else loop.run()
@@ -372,6 +454,7 @@ internal object AgentModelClient {
                 0,
                 result.sensitiveToolCallIds,
             ),
+            handoffDirectiveJson = result.handoffDirectiveJson,
         )
     }
 
@@ -528,6 +611,7 @@ internal object AgentModelClient {
             val reasoningContent: String = "",
             val transcript: List<ConversationMessage> = emptyList(),
             val contextSnapshot: AgentContextSnapshot? = null,
+            val handoffDirectiveJson: String = "",
         ) : ModelResponse
     }
 

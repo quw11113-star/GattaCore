@@ -97,27 +97,28 @@ internal fun ToolActivityInline(
     val palette = LocalInstrumentPalette.current
     val running = message.status == ToolActivityStatusUi.Running
     val failed = message.status == ToolActivityStatusUi.Failed
-    val shape = RoundedCornerShape(14.dp)
-    Column(
+    val shape = RoundedCornerShape(16.dp)
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 4.dp)
-            .clip(shape)
-            .background(palette.surface)
-            .border(
-                width = if (running) 1.dp else 0.75.dp,
-                color = when {
-                    running -> palette.accent
-                    failed -> palette.accent.copy(alpha = 0.5f)
-                    else -> palette.lineSubtle
-                },
+            .instrumentSurface(
                 shape = shape,
+                elevation = InstrumentElevation.Raised,
+                borderColor = when {
+                    running -> palette.accent.copy(alpha = 0.55f)
+                    failed -> palette.accent.copy(alpha = 0.45f)
+                    else -> null
+                },
             ),
     ) {
-        InstrumentHairlineSweep(active = running)
         Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
             ToolActivityRow(message, onOpenBrowser, showBrowserShortcut)
         }
+        InstrumentHairlineSweep(
+            active = running,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
     }
 }
 
@@ -187,7 +188,7 @@ internal fun ToolActivityRow(
     val badge = remember(message.toolName, message.command) { toolDomainBadge(message.toolName, message.command) }
     val chevronRot by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
-        animationSpec = tween(180),
+        animationSpec = tween(180, easing = InstrumentMotion.Emphasized),
         label = "tool_row_chevron",
     )
 
@@ -318,7 +319,11 @@ internal fun ToolActivityRow(
         }
 
         // 运行中的迷你终端（仅命令非空且未手动展开完整详情时展示）
-        if (running && !expanded && !message.command.isNullOrBlank()) {
+        AnimatedVisibility(
+            visible = running && !expanded && !message.command.isNullOrBlank(),
+            enter = InstrumentMotion.expandVertical(),
+            exit = InstrumentMotion.collapseVertical(),
+        ) {
             MiniTerminal(
                 command = message.command.orEmpty(),
                 output = message.resultSummary,
@@ -329,8 +334,8 @@ internal fun ToolActivityRow(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(tween(180)) + fadeIn(tween(140)),
-            exit = shrinkVertically(tween(150)) + fadeOut(tween(110)),
+            enter = InstrumentMotion.expandVertical(),
+            exit = InstrumentMotion.collapseVertical(),
         ) {
             ToolActivityDetail(
                 message = message,
@@ -358,7 +363,7 @@ internal fun ToolGroupRow(
     val badge = remember(group.toolName) { toolDomainBadge(group.toolName, latest.command) }
     val chevronRot by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
-        animationSpec = tween(180),
+        animationSpec = tween(180, easing = InstrumentMotion.Emphasized),
         label = "tool_group_chevron",
     )
 
@@ -461,8 +466,8 @@ internal fun ToolGroupRow(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(tween(180)) + fadeIn(tween(140)),
-            exit = shrinkVertically(tween(150)) + fadeOut(tween(110)),
+            enter = InstrumentMotion.expandVertical(),
+            exit = InstrumentMotion.collapseVertical(),
         ) {
             Column(
                 modifier = Modifier

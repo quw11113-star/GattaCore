@@ -39,8 +39,6 @@ internal data class AgentToolCapabilities(
     val hotspotAvailable: Boolean = true,
     val nfcAvailable: Boolean = true,
     val nightLightAvailable: Boolean = true,
-    /** 渗透模式：关闭时漏洞库与尝试会话工具从目录消失，提权通道管理（escalation_*）保留。 */
-    val penetrationMode: Boolean = false,
 ) {
     private val shellAvailable: Boolean
         get() = tier.atLeast(io.gatta.core.agent.privilege.PrivilegeTier.SHELL)
@@ -125,7 +123,6 @@ internal data class AgentToolCapabilities(
             for (index in 0 until rootProjected.length()) {
                 val tool = rootProjected.getJSONObject(index)
                 val name = tool.getJSONObject("function").getString("name")
-                if (!penetrationMode && name in PENETRATION_ONLY_TOOLS) continue
                 if (unavailableCode(name) == null) {
                     if (name in setOf("get_device_state", "set_device_state") && (!nfcAvailable || !nightLightAvailable)) {
                         val target = tool.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties").getJSONObject("target")
@@ -145,14 +142,6 @@ internal data class AgentToolCapabilities(
     }
 
     companion object {
-        /** 只在渗透模式（带漏洞库）下可见：漏洞库读写与单洞尝试会话。提权通道管理不属于这里。 */
-        private val PENETRATION_ONLY_TOOLS: Set<String> = setOf(
-            "vulndb_list", "vulndb_get", "vulndb_upsert", "vulndb_delete", "vulndb_match",
-            "vuln_attempt_start", "vuln_attempt_probe", "vuln_attempt_exec", "vuln_attempt_finish",
-            "vuln_attempt_status", "vuln_attempt_list", "vuln_attempt_abort",
-            "vuln_chain_start", "vuln_chain_plan", "vuln_chain_stage", "vuln_chain_finish",
-        )
-
         fun isColorOsDevice(): Boolean = Build.MANUFACTURER.lowercase(Locale.ROOT) in
             setOf("oppo", "oneplus", "realme")
 

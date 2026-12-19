@@ -125,4 +125,79 @@ class SubagentTaskSchedulerTest {
         }
     }
 
+    @Test
+    fun failedTaskPreservesPartialOutputAndRecordedFiles() = runBlocking {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val database = Room.inMemoryDatabaseBuilder(context, GattaDatabase::class.java).build()
+        val repository = SubagentTaskRepository(database.subagentTaskDao())
+        val partial = SubagentDelivery.compose(
+            "已完成前半段",
+            listOf(SubagentArtifact("/workspace/part1.txt", "write_file", "linux", "user", 99L)),
+        )
+        val scheduler = SubagentTaskScheduler(
+            repository = repository,
+            settings = { 1 },
+            worker = SubagentTaskWorker { _, _ ->
+                throw SubagentTaskFailure("HTTP 503", historyJson = "[]", partialOutput = partial)
+            },
+        )
+        try {
+            scheduler.start()
+            val task = scheduler.submit("conversation", "parent", "fail-call", "coder", "fail with files", "prompt")
+            repeat(100) {
+                if (repository.task(task.id)?.status == "failed") return@repeat
+                delay(15)
+            }
+            val failed = repository.task(task.id)!!
+            assertEquals("failed", failed.status)
+            assertEquals(partial, failed.output)
+            assertEquals(1, SubagentDelivery.split(failed.output).files.size)
+        } finally {
+            scheduler.close()
+            database.close()
+        }
+    }
+
+    @Test
+    fun timedOutTaskPreservesWorkerPartialDelivery() = runBlocking {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val database = Room.inMemoryDatabaseBuilder(context, GattaDatabase::class.java).build()
+        val repository = SubagentTaskRepository(database.subagentTaskDao())
+        val partial = SubagentDelivery.compose(
+            "超时前已落盘",
+            listOf(SubagentArtifact("/workspace/draft.md", "write_file", "linux", "user", 64L)),
+        )
+        val worker = object : SubagentTaskWorker {
+            override suspend fun execute(task: SubagentTaskRecord, onProgress: (String) -> Unit): SubagentTaskOutcome {
+                delay(30_000)
+                return SubagentTaskOutcome("never")
+            }
+
+            override fun partialOutput(taskId: String): String = partial
+        }
+        val scheduler = SubagentTaskScheduler(repository, { 1 }, worker)
+        try {
+            scheduler.start()
+            val task = scheduler.submit(
+                parentConversationKey = "conversation",
+                parentRunId = "parent",
+                parentToolCallId = "timeout-call",
+                subagentType = "coder",
+                title = "timeout with files",
+                prompt = "prompt",
+                timeoutSeconds = 1,
+            )
+            repeat(150) {
+                if (repository.task(task.id)?.status == "timed_out") return@repeat
+                delay(20)
+            }
+            val timedOut = repository.task(task.id)!!
+            assertEquals("timed_out", timedOut.status)
+            assertEquals(partial, timedOut.output)
+        } finally {
+            scheduler.close()
+            database.close()
+        }
+    }
+
 }

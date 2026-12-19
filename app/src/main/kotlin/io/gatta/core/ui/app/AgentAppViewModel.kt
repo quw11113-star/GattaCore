@@ -102,4 +102,9 @@ internal class AgentAppViewModel(application: Application) : AndroidViewModel(ap
                 else KimiWebUiState(KimiWebPhase.FAILED, status.code ?: "STOP_FAILED")
         }
     }
+
+    override fun onCleared() {
+        super.onCleared()
+        state.onCleared()
+    }
 }

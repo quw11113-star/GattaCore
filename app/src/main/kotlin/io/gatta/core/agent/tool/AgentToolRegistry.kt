@@ -3,6 +3,7 @@ package io.gatta.core.agent.tool
 import android.content.Context
 import io.gatta.core.agent.device.BoundedRootCommandExecutor
 import io.gatta.core.agent.model.AgentModelClient
+import io.gatta.core.agent.runtime.AgentRunController
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,6 +38,7 @@ internal data class ToolProviderEnvironment(
     val rootCommandExecutor: BoundedRootCommandExecutor,
     /** 降级演练要重入派发器；只在工具被调用时求值，不会在绑定阶段形成环。 */
     val reentrant: (AgentModelClient.ToolCall) -> AgentModelClient.ToolResult,
+    val runController: AgentRunController? = null,
 )
 
 internal interface AgentToolProvider {

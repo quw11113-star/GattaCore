@@ -176,8 +176,6 @@ internal fun AgentChatBody(
     onSuggestionClick: (String) -> Unit,
     onQuickPrompt: (String) -> Unit = {},
     replySuggestions: List<String> = emptyList(),
-    penetrationMode: Boolean = false,
-    onPenetrationModeChange: (Boolean) -> Unit = {},
     onRunTraceClick: () -> Unit,
     onOpenBrowser: () -> Unit,
     hasEarlierMessages: Boolean = false,
@@ -191,29 +189,6 @@ internal fun AgentChatBody(
     onAdvanceGoal: (String) -> Unit = {},
 ) 
 {
-
-    // 目标完成检测：模型在回复结尾输出 <!--GOAL_DONE--> 就停止自动推进。
-    LaunchedEffect(messages) {
-        val cid = goalConversationId ?: return@LaunchedEffect
-        if (!AgentGoalStore.get(cid).active) return@LaunchedEffect
-        val last = messages.lastOrNull() as? AgentMessageUi ?: return@LaunchedEffect
-        if (last.isStreaming) return@LaunchedEffect
-        // 双保险：优先认精确标记；模型忘写标记时，退一步认明确的完成措辞。
-        val text = last.content
-        val done = text.contains("<!--GOAL_DONE-->") ||
-            text.contains(AppStrings.get(R.string.acb_000)) ||
-            text.contains(AppStrings.get(R.string.acb_001)) ||
-            text.contains(AppStrings.get(R.string.acb_002))
-        // 完成后清掉目标：条子回到「设定一个目标」，不留上一轮的残影和「继续」按钮。
-        if (done) AgentGoalStore.clear(cid)
-    }
-    val goalLoopActiveForAuth = AgentGoalStore.get(goalConversationId).active
-    LaunchedEffect(goalConversationId, goalLoopActiveForAuth) {
-        io.gatta.core.agent.tool.ToolAuthorizationHub.setGoalLoopActive(
-            goalConversationId,
-            goalLoopActiveForAuth,
-        )
-    }
     val scrollState = rememberLazyListState(initialFirstVisibleItemIndex = messages.size + if (hasEarlierMessages) 1 else 0)
     val keyboard = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
@@ -378,8 +353,6 @@ internal fun AgentChatBody(
             onSuggestionClick = onSuggestionClick,
             replySuggestions = replySuggestions,
             onQuickPrompt = onQuickPrompt,
-            penetrationMode = penetrationMode,
-            onPenetrationModeChange = onPenetrationModeChange,
             goalConversationId = goalConversationId,
             onAdvanceGoal = onAdvanceGoal,
             onRunTraceClick = onRunTraceClick,
@@ -442,8 +415,6 @@ private fun AgentChatScaffold(
     onSuggestionClick: (String) -> Unit,
     onQuickPrompt: (String) -> Unit = {},
     replySuggestions: List<String> = emptyList(),
-    penetrationMode: Boolean = false,
-    onPenetrationModeChange: (Boolean) -> Unit = {},
     onRunTraceClick: () -> Unit,
     onOpenBrowser: () -> Unit,
     currentBrowserMessageId: String?,
@@ -533,8 +504,6 @@ private fun AgentChatScaffold(
                 onCancelMessageEdit = onCancelMessageEdit,
                 onQuickPrompt = onQuickPrompt,
                 replySuggestions = replySuggestions,
-                penetrationMode = penetrationMode,
-                onPenetrationModeChange = onPenetrationModeChange,
             goalConversationId = goalConversationId,
             onAdvanceGoal = onAdvanceGoal,
             )
@@ -581,26 +550,8 @@ private fun AgentChatScaffold(
     }
 }
 
-private fun Modifier.chatMessageEdgeFade(top: () -> Float, bottom: () -> Float): Modifier = this
-    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-    .drawWithContent {
-        drawContent()
-        val edge = minOf(24.dp.toPx(), size.height / 3f)
-        if (edge <= 0f) return@drawWithContent
-        val topAlpha = top()
-        val bottomAlpha = bottom()
-        if (topAlpha > 0f || bottomAlpha > 0f) {
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 1f - topAlpha),
-                    (edge / size.height) to Color.Black,
-                    (1f - edge / size.height) to Color.Black,
-                    1f to Color.Black.copy(alpha = 1f - bottomAlpha),
-                ),
-                blendMode = BlendMode.DstIn,
-            )
-        }
-    }
+private fun Modifier.chatMessageEdgeFade(top: () -> Float, bottom: () -> Float): Modifier =
+    verticalEdgeFade(top = top, bottom = bottom, edgeHeight = 34.dp)
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
@@ -1041,24 +992,17 @@ internal fun AgentConversationMessages(
             exit = fadeOut(tween(100)) + scaleOut(tween(120), targetScale = 0.86f),
         ) {
             IconButton(
-                // 与输入框同一套浮起层次：消息背景接近按钮底色时仍能一眼认出。
-                modifier = Modifier
-                    .dropShadow(
-                        shape = CircleShape,
-                        shadow = Shadow(radius = 8.dp, color = Color.Black, alpha = 0.08f),
-                    )
-                    .squircleBorder(
-                        width = 0.5.dp,
-                        color = MiuixTheme.colorScheme.outline.copy(alpha = 0.55f),
-                        cornerRadius = IconButtonDefaults.CornerRadius,
-                    ),
+                modifier = Modifier.instrumentSurface(
+                    shape = CircleShape,
+                    elevation = InstrumentElevation.Floating,
+                ),
                 onClick = {
                     onBottomAnchorChanged(true)
                     coroutineScope.launch {
                         scrollState.animateScrollToItem(bottomItemIndex)
                     }
                 },
-                backgroundColor = MiuixTheme.colorScheme.surfaceContainerHigh,
+                backgroundColor = Color.Transparent,
                 minWidth = 40.dp,
                 minHeight = 40.dp,
             ) {
@@ -1241,8 +1185,6 @@ private fun AgentChatBottomBar(
     onCancelMessageEdit: () -> Unit,
     onQuickPrompt: (String) -> Unit = {},
     replySuggestions: List<String> = emptyList(),
-    penetrationMode: Boolean = false,
-    onPenetrationModeChange: (Boolean) -> Unit = {},
     // 目标推进：agent 侧自己驱动，界面只显示和查看进度。
     goalConversationId: String? = null,
     onAdvanceGoal: (String) -> Unit = {},

@@ -41,8 +41,16 @@ internal data class AgentChatUiState(
     val conversationCharacterAvatarPath: String? = null,
     /** 回答结束后由模型生成的推荐追问；空列表时界面不显示 chip。不持久化。 */
     val replySuggestions: List<String> = emptyList(),
-    /** 渗透模式：本会话是否注入漏洞库与链式工具。 */
-    val penetrationMode: Boolean = false,
+    /** 接力链上一棒会话 ID（持久化）。 */
+    val parentConversationId: String? = null,
+    /** 当前会话在接力链中的深度（持久化，起点 0）。 */
+    val handoffDepth: Int = 0,
+    /** 本会话承接的结构化交接单 JSON（持久化）。 */
+    val handoffBriefJson: String = "",
+    /** 确认模式下等待用户点击「切新会话继续」的待交接指令（仅内存态）。 */
+    val pendingHandoffDirectiveJson: String = "",
+    /** 已从本会话交接出去的子会话 ID（仅内存态）。 */
+    val handoffChildConversationId: String? = null,
 ) {
     val canCompactContext: Boolean get() = !isStreaming && messageEdit == null && history.any {
         !it.contextSummary && (it.role == "assistant" || it.role == "tool")

@@ -94,7 +94,7 @@ internal object BackgroundLiveMonitorHub {
 
     fun markSubagentTerminal(taskId: String, status: String, detail: String) {
         val existing = subagentMap[taskId] ?: return
-        if (!existing.isRunning && existing.status == status) return
+        if (!existing.isRunning) return
         val now = System.currentTimeMillis()
         val updatedSnap = existing.snapshot?.copy(
             status = status,

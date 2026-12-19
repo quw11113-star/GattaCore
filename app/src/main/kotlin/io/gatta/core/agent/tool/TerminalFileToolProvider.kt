@@ -21,7 +21,7 @@ internal object TerminalFileToolProvider : AgentToolProvider {
     override val slot: ToolCatalogSlot = ToolCatalogSlot.TERMINAL
 
     override val requirements: Map<String, LocalToolRequirement> = buildMap {
-        val names = AgentFileVisionToolCatalog.names + AgentTerminalToolCatalog.names + AgentFileToolCatalog.names
+        val names = AgentFileVisionToolCatalog.names + AgentTerminalToolCatalog.names + AgentFileToolCatalog.names + setOf(GdriveRcloneTool.NAME)
         for (name in names) {
             check(put(name, LocalToolRequirement(RootRequirement.PARTIAL)) == null) {
                 "Duplicate terminal tool: " + name
@@ -34,6 +34,7 @@ internal object TerminalFileToolProvider : AgentToolProvider {
         AgentFileVisionToolCatalog.appendTo(tools)
         AgentTerminalToolCatalog.appendTo(tools)
         AgentFileToolCatalog.appendTo(tools)
+        GdriveRcloneTool.appendSchema(tools)
     }
 
     override fun bind(environment: ToolProviderEnvironment): BoundToolProvider = object : BoundToolProvider {

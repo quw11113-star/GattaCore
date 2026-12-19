@@ -161,22 +161,104 @@ object ToolSafetyRulesV100 {
     fun evaluate(toolName: String, args: JSONObject?): Verdict {
         if (args == null) return SAFE_VERDICT
 
+        if (toolName in setOf("pc_glob", "pc_grep", "pc_read")) {
+            return SAFE_VERDICT
+        }
+        if (toolName == "pc_edit") {
+            val path = args.optString("path").trim()
+            if (path.isNotEmpty() && hitsProtectedPath(foldPathForCheck(path))) {
+                return Verdict(
+                    Severity.REQUIRE_CONFIRM,
+                    "PROTECTED_PATH_PC_EDIT",
+                    "禁止通过电脑端编辑受保护路径：$path",
+                )
+            }
+            return SAFE_VERDICT
+        }
+        if (toolName == "pc_patch") {
+            val root = args.optString("root").ifBlank { args.optString("path") }.trim()
+            if (root.isNotEmpty() && hitsProtectedPath(foldPathForCheck(root))) {
+                return Verdict(
+                    Severity.REQUIRE_CONFIRM,
+                    "PROTECTED_PATH_PC_PATCH",
+                    "禁止通过电脑端补丁写入受保护路径：$root",
+                )
+            }
+            val patchText = args.optString("patch").ifBlank { args.optString("patch_text") }
+            for (target in extractPatchTargetPaths(patchText, root)) {
+                if (hitsProtectedPath(foldPathForCheck(target))) {
+                    return Verdict(
+                        Severity.REQUIRE_CONFIRM,
+                        "PROTECTED_PATH_PC_PATCH",
+                        "禁止通过电脑端补丁写入受保护路径：$target",
+                    )
+                }
+            }
+            return SAFE_VERDICT
+        }
+
         // pc_act 只读子动作快速放行
         if (toolName == "pc_act") {
             val action = args.optString("action").trim().lowercase()
-            if (action in setOf("bg_status", "bg_wait", "log", "ls", "read_text", "grep", "which", "shot")) {
+            if (action in setOf("bg_status", "bg_wait", "log", "ls", "glob", "read_text", "read_many", "grep", "outline", "which", "shot", "pty_list", "pty_read")) {
+                return SAFE_VERDICT
+            }
+            if (action == "git") {
+                val nested = args.optJSONObject("args") ?: args
+                val gitAction = nested.optString("git_action").ifBlank { nested.optString("sub_action") }
+                    .trim().lowercase().ifEmpty { "status" }
+                if (gitAction in setOf("status", "diff", "log", "checkpoint_diff")) {
+                    return SAFE_VERDICT
+                }
+                if (gitAction in setOf("rollback", "restore")) {
+                    val cwd = nested.optString("cwd").trim()
+                    if (cwd.isNotEmpty() && hitsProtectedPath(foldPathForCheck(cwd))) {
+                        return Verdict(
+                            Severity.REQUIRE_CONFIRM,
+                            "PROTECTED_PATH_PC_ACT_GIT",
+                            "禁止通过电脑端 git 回滚受保护路径：$cwd",
+                        )
+                    }
+                    val pathsArr = nested.optJSONArray("paths")
+                    if (pathsArr != null) {
+                        for (i in 0 until pathsArr.length()) {
+                            val rel = pathsArr.optString(i).trim()
+                            if (rel.isEmpty()) continue
+                            val combined = if (isAbsoluteLikePath(rel) || cwd.isEmpty()) rel else "$cwd/$rel"
+                            if (hitsProtectedPath(foldPathForCheck(rel)) || hitsProtectedPath(foldPathForCheck(combined))) {
+                                return Verdict(
+                                    Severity.REQUIRE_CONFIRM,
+                                    "PROTECTED_PATH_PC_ACT_GIT",
+                                    "禁止通过电脑端 git 回滚受保护路径：$rel",
+                                )
+                            }
+                        }
+                    }
+                }
                 return SAFE_VERDICT
             }
             // 写类子动作直接检查目标路径是否落在受保护路径
             if (action in setOf("write_text", "edit_text", "apply_patch", "put")) {
                 val nested = args.optJSONObject("args") ?: args
-                val p = nested.optString("path").ifBlank { nested.optString("root") }.trim()
-                if (p.isNotEmpty() && hitsProtectedPath(normalizeForPathMatch(p))) {
+                val root = nested.optString("root").ifBlank { nested.optString("path") }.trim()
+                if (root.isNotEmpty() && hitsProtectedPath(foldPathForCheck(root))) {
                     return Verdict(
                         Severity.REQUIRE_CONFIRM,
                         "PROTECTED_PATH_PC_ACT",
-                        "禁止通过电脑端写入受保护路径：$p",
+                        "禁止通过电脑端写入受保护路径：$root",
                     )
+                }
+                if (action == "apply_patch") {
+                    val patchText = nested.optString("patch").ifBlank { nested.optString("patch_text") }
+                    for (target in extractPatchTargetPaths(patchText, root)) {
+                        if (hitsProtectedPath(foldPathForCheck(target))) {
+                            return Verdict(
+                                Severity.REQUIRE_CONFIRM,
+                                "PROTECTED_PATH_PC_ACT_PATCH",
+                                "禁止通过电脑端补丁写入受保护路径：$target",
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -287,6 +369,81 @@ object ToolSafetyRulesV100 {
         }
 
         return SAFE_VERDICT
+    }
+
+    private fun isAbsoluteLikePath(raw: String): Boolean {
+        val s = raw.trim()
+        return s.startsWith("/") || s.startsWith("\\") ||
+            (s.length >= 2 && s[0].isLetter() && s[1] == ':')
+    }
+
+    private fun foldPathForCheck(input: String): String {
+        val normalized = normalizeForPathMatch(input).replace('\\', '/')
+        val drivePrefix = if (normalized.length >= 2 && normalized[0].isLetter() && normalized[1] == ':') {
+            normalized.substring(0, 2)
+        } else {
+            ""
+        }
+        val body = if (drivePrefix.isNotEmpty()) normalized.substring(2) else normalized
+        val isAbs = body.startsWith("/")
+        val segments = ArrayList<String>()
+        for (seg in body.split('/')) {
+            when {
+                seg.isEmpty() || seg == "." -> Unit
+                seg == ".." -> {
+                    if (segments.isNotEmpty() && segments.last() != "..") {
+                        segments.removeAt(segments.lastIndex)
+                    } else if (!isAbs) {
+                        segments.add("..")
+                    }
+                }
+                else -> segments.add(seg)
+            }
+        }
+        val joined = segments.joinToString("/")
+        return when {
+            drivePrefix.isNotEmpty() -> "$drivePrefix/$joined"
+            isAbs -> "/$joined"
+            else -> joined
+        }
+    }
+
+    private fun extractPatchTargetPaths(patchText: String, root: String): List<String> {
+        if (patchText.isBlank()) return emptyList()
+        val found = ArrayList<String>()
+        val codexPrefixes = listOf(
+            "*** Add File: ",
+            "*** Update File: ",
+            "*** Delete File: ",
+            "*** Move to: ",
+        )
+        for (rawLine in patchText.replace("\r\n", "\n").lineSequence()) {
+            val line = rawLine.trimEnd()
+            var candidate: String? = null
+            for (prefix in codexPrefixes) {
+                if (line.startsWith(prefix)) {
+                    candidate = line.substring(prefix.length).trim()
+                    break
+                }
+            }
+            if (candidate == null && (line.startsWith("--- ") || line.startsWith("+++ "))) {
+                val target = line.substring(4).trim().substringBefore('\t')
+                if (target != "/dev/null") {
+                    candidate = if (target.startsWith("a/") || target.startsWith("b/")) {
+                        target.substring(2)
+                    } else {
+                        target
+                    }
+                }
+            }
+            val clean = candidate?.trim().orEmpty()
+            if (clean.isEmpty()) continue
+            found.add(clean)
+            if (!isAbsoluteLikePath(clean) && root.isNotBlank()) {
+                found.add("$root/$clean")
+            }
+        }
+        return found
     }
 
     private fun normalizeForPathMatch(input: String): String {

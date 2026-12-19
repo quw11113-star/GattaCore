@@ -12,7 +12,7 @@ internal object AgentToolRetryPolicy {
     private val retryableReads = setOf("web_search", "fetch_url")
     // 这里仅决定失败提示，不授予重试权限。未知工具保持中性，也不自动重跑。
     private val effectfulTools = setOf(
-        "terminal", "terminal_job", "terminal_daemon", "pc_act", "pc_file", "write_file", "edit_file",
+        "terminal", "terminal_job", "terminal_daemon", "pc_act", "pc_file", "pc_edit", "pc_patch", "pc_exec", "write_file", "edit_file",
         "memory_write", "set_setting", "set_device_state", "app_state_control", "set_volume", "set_brightness",
         "set_sound_mode", "set_do_not_disturb", "set_screen_timeout", "set_flashlight", "media_control",
         "set_alarm", "set_timer", "create_calendar_event", "create_calendar_events", "update_calendar_event",
@@ -53,7 +53,16 @@ internal object AgentToolRetryPolicy {
         "FILE_NOT_FOUND", "OLD_TEXT_NOT_FOUND", "AMBIGUOUS_MATCH",
         "REVISION_MISMATCH", "PATH_NOT_ALLOWED", "IS_DIRECTORY", "FILE_TOO_LARGE",
     )
-    private val pcReadActions = setOf("ls", "which", "read_text")
+    private val pcReadActions = setOf("ls", "glob", "which", "read_text", "read_many", "grep", "outline", "pty_list", "pty_read")
+
+    private fun isReadOnlyGitAction(argumentsJson: String?): Boolean {
+        if (argumentsJson.isNullOrBlank()) return false
+        val root = parse(argumentsJson) ?: return false
+        val inner = root.optJSONObject("args") ?: root
+        val gitAction = inner.optString("git_action").ifBlank { inner.optString("sub_action") }
+            .trim().lowercase().ifEmpty { "status" }
+        return gitAction in setOf("status", "diff", "log", "checkpoint_diff")
+    }
     private val outcomeUnknown = setOf(
         "ACTION_OUTCOME_UNKNOWN", "DIRECTION_MISMATCH", "TEXT_MISMATCH", "STATE_CHANGE_UNCONFIRMED",
         "PC_TIMEOUT", "ROOT_COMMAND_TIMEOUT", "TIMEOUT",
@@ -82,7 +91,7 @@ internal object AgentToolRetryPolicy {
         val readOnlyTerminal = tool in setOf("terminal", "terminal_job", "terminal_daemon") &&
             argumentsJson != null && !hasKnownEffects(tool, argumentsJson)
         val code = (receipt.opt("code") as? String).orEmpty().ifBlank {
-            if (tool in setOf("pc_act", "pc_file", "pc_ping")) (receipt.opt("error") as? String).orEmpty() else ""
+            if (tool in setOf("pc_act", "pc_file", "pc_ping", "pc_glob", "pc_grep", "pc_read", "pc_edit", "pc_patch", "pc_exec")) (receipt.opt("error") as? String).orEmpty() else ""
         }
         val shellTimedOut = tool == "terminal" && receipt.opt("timed_out") == true
         val acceptedUnverified = receipt.opt("command_accepted") == true &&
@@ -100,7 +109,11 @@ internal object AgentToolRetryPolicy {
                 "OBSERVATION_REQUIRED", "HOOK_BLOCKED", "ACTION_REPLAY_BLOCKED") -> Kind.CAPABILITY
             tool in retryableReads && (code in setOf("WEB_NETWORK_ERROR", "WEB_TIMEOUT", "WEB_RATE_LIMITED", "SEARCH_RATE_LIMITED") ||
                 code == "WEB_HTTP_ERROR" && receipt.optInt("http_status") in setOf(408, 429, 500, 502, 503, 504)) -> Kind.TRANSIENT
-            tool == "pc_act" && outer.optString("tool") in pcReadActions -> Kind.OTHER
+            tool == "pc_act" && (
+                outer.optString("tool") in pcReadActions ||
+                    (outer.optString("tool") == "git" && isReadOnlyGitAction(argumentsJson))
+                ) -> Kind.OTHER
+            tool in setOf("pc_glob", "pc_grep", "pc_read") -> Kind.OTHER
             tool == "pc_file" && outer.optString("tool") == "read" -> Kind.OTHER
             tool in effectfulTools && !readOnlyTerminal -> Kind.POSSIBLE_SIDE_EFFECT
             else -> Kind.OTHER

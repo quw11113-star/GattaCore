@@ -72,6 +72,7 @@ import io.gatta.core.ui.components.AnswerActionSize
 import io.gatta.core.ui.components.ChatInputActionIconSize
 import io.gatta.core.ui.components.ChatInputActionSize
 import io.gatta.core.ui.components.GattaTextButton
+import io.gatta.core.ui.components.InstrumentMotion
 import io.gatta.core.ui.components.StatusError
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -182,8 +183,8 @@ internal fun SpeechInputFeedback(controller: SpeechInputController) {
     val context = LocalContext.current
     AnimatedVisibility(
         visible = state.active || state.error != null,
-        enter = fadeIn(tween(160)) + expandVertically(tween(160)),
-        exit = fadeOut(tween(100)) + shrinkVertically(tween(140)),
+        enter = fadeIn(tween(180, easing = InstrumentMotion.Emphasized)) + expandVertically(tween(200, easing = InstrumentMotion.Emphasized)),
+        exit = fadeOut(tween(120, easing = InstrumentMotion.EmphasizedAccelerate)) + shrinkVertically(tween(160, easing = InstrumentMotion.EmphasizedAccelerate)),
     ) {
         Row(
             modifier = Modifier

@@ -140,16 +140,20 @@ internal object OnionToolProvider : AgentToolProvider {
     private fun isOnline(context: android.content.Context): Boolean =
         runLinux(context, PROBE + " 2>/dev/null", 25).contains("\"IsTor\":true")
 
-    private fun ensureUp(context: android.content.Context, waitSeconds: Long): Boolean {
-        if (isOnline(context)) return true
+    private fun ensureUp(context: android.content.Context, waitSeconds: Long): Pair<Boolean, String> {
+        if (isOnline(context)) return true to ""
         val distribution = LinuxEnvironmentSettingsRepository.current(context)
         val torrc = if (distribution == LinuxDistribution.DEBIAN) TORRC_BRIDGED else TORRC_DIRECT
         val boot = torrc +
             "if ! pgrep -f 'tor -f /tmp/onion/torrc' >/dev/null 2>&1; then " +
-            "nohup tor -f /tmp/onion/torrc >/tmp/onion/tor.out 2>&1 & fi\n" +
+            "nohup tor -f /tmp/onion/torrc </dev/null >/tmp/onion/tor.out 2>&1 & fi\n" +
             "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 5; " + PROBE +
-            " 2>/dev/null | grep -q '\"IsTor\":true' && break; done\n"
-        return runLinux(context, boot, waitSeconds + 40).contains("\"IsTor\":true")
+            " 2>/dev/null | grep -q '\"IsTor\":true' && break; done\n" +
+            "echo '---TOR_LOG---'; tail -n 12 /tmp/onion/tor.log /tmp/onion/tor.out 2>/dev/null"
+        val out = runLinux(context, boot, waitSeconds + 40)
+        val ok = out.contains("\"IsTor\":true")
+        val diag = out.substringAfter("---TOR_LOG---", "").trim().take(400)
+        return ok to diag
     }
 
     /** 装没装由 profile 标记判定；装过就直接可用，不需要用户再开任何开关。 */
@@ -195,8 +199,10 @@ internal object OnionToolProvider : AgentToolProvider {
         }
         val timeout = args.optInt("timeout_seconds", 90).coerceIn(20, 180)
         val maxChars = args.optInt("max_chars", 12_000).coerceIn(500, 30_000)
-        if (!ensureUp(context, 60)) {
-            return providerError("ONION_BOOTSTRAP_FAILED", "中转链路启动超时，请稍后重试或检查网络状态")
+        val (up, diag) = ensureUp(context, 60)
+        if (!up) {
+            val detail = if (diag.isNotBlank()) "：$diag" else ""
+            return providerError("ONION_BOOTSTRAP_FAILED", "中转链路启动超时，请稍后重试或检查网络状态$detail")
         }
         val quoted = "'" + rawUrl.replace("'", "'\\''") + "'"
         val reqId = java.util.UUID.randomUUID().toString().replace("-", "").take(12)

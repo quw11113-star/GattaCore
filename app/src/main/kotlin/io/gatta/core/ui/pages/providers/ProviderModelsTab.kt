@@ -110,6 +110,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import androidx.compose.animation.animateColorAsState
+import io.gatta.core.ui.components.InstrumentMotion
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -791,7 +792,7 @@ private fun ModelListItem(
         } else {
             Color.Transparent
         },
-        animationSpec = tween(durationMillis = 160),
+        animationSpec = tween(durationMillis = 160, easing = InstrumentMotion.Emphasized),
         label = "model_row_tint",
     )
     Row(

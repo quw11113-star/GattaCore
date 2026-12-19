@@ -70,6 +70,7 @@ import io.gatta.core.ui.components.DotMatrixStore
 import io.gatta.core.ui.components.DotMatrixStudioDialog
 import io.gatta.core.ui.components.HighResDotMatrixCanvas
 import io.gatta.core.ui.components.InstrumentCard
+import io.gatta.core.ui.components.InstrumentElevation
 import io.gatta.core.ui.components.InstrumentHairlineDivider
 import io.gatta.core.ui.components.InstrumentHairlineSweep
 import io.gatta.core.ui.components.InstrumentSurfaceMode
@@ -80,6 +81,7 @@ import io.gatta.core.ui.components.InstrumentType
 import io.gatta.core.ui.components.LocalInstrumentPalette
 import io.gatta.core.ui.components.MiuixScaffoldPage
 import io.gatta.core.ui.components.NavigationSearchField
+import io.gatta.core.ui.components.instrumentSurface
 import io.gatta.core.ui.components.navigationSearchMatches
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -307,7 +309,7 @@ internal fun SettingsNavigation(
                         ) {
                             Text(
                                 text = stringResource(R.string.nav_no_results),
-                                style = InstrumentType.monoBody,
+                                style = InstrumentType.label,
                                 color = palette.textMuted,
                             )
                         }
@@ -331,13 +333,14 @@ internal fun SettingsNavigation(
                     ) {
                         // 主力模型网关卡片
                         if (heroState.providerSummary.isNotBlank()) {
-                            val shape = RoundedCornerShape(18.dp)
+                            val shape = RoundedCornerShape(20.dp)
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(shape)
-                                    .background(palette.surface)
-                                    .border(0.9.dp, palette.lineStrong, shape)
+                                    .instrumentSurface(
+                                        shape = shape,
+                                        elevation = InstrumentElevation.Raised,
+                                    )
                                     .clickable(onClick = heroState.onOpenModels),
                             ) {
                                 InstrumentHairlineSweep(active = true)
@@ -365,7 +368,7 @@ internal fun SettingsNavigation(
                                         Spacer(Modifier.height(2.dp))
                                         Text(
                                             text = stringResource(R.string.settings_deck_gateway_hint),
-                                            style = InstrumentType.monoCaption,
+                                            style = InstrumentType.caption,
                                             color = palette.textMuted,
                                             maxLines = 1,
                                         )
@@ -380,7 +383,7 @@ internal fun SettingsNavigation(
                                     ) {
                                         Text(
                                             text = stringResource(R.string.instrument_action_manage_arrow),
-                                            style = InstrumentType.monoCaption.copy(fontWeight = FontWeight.SemiBold),
+                                            style = InstrumentType.caption.copy(fontWeight = FontWeight.SemiBold),
                                             color = palette.accent,
                                         )
                                     }
@@ -451,9 +454,10 @@ internal fun SettingsNavigation(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(palette.surface)
-                                    .border(0.75.dp, palette.lineSubtle, RoundedCornerShape(16.dp))
+                                    .instrumentSurface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        elevation = InstrumentElevation.Raised,
+                                    )
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         showMatrixStudio = true
@@ -612,16 +616,16 @@ internal fun SettingsNavigation(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = stringResource(R.string.settings_deck_collab_header),
-                                    style = InstrumentType.monoBadge,
-                                    color = palette.accent,
-                                )
-                                Text(
-                                    text = stringResource(R.string.settings_deck_collab_isolation),
-                                    style = InstrumentType.monoCaption,
-                                    color = palette.ok,
-                                )
+                                    Text(
+                                        text = stringResource(R.string.settings_deck_collab_header),
+                                        style = InstrumentType.sectionHeader.copy(fontSize = 11.sp),
+                                        color = palette.accent,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.settings_deck_collab_isolation),
+                                        style = InstrumentType.caption,
+                                        color = palette.ok,
+                                    )
                             }
                             Spacer(Modifier.height(10.dp))
                             BentoSwitchLine(
@@ -656,8 +660,8 @@ internal fun SettingsNavigation(
                                         val sel = io.gatta.core.agent.subagent.AgentCollabStore.defaultGroupModeState == mode
                                         Text(
                                             text = label,
-                                            style = InstrumentType.monoCaption.copy(
-                                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            style = InstrumentType.caption.copy(
+                                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
                                             ),
                                             color = if (sel) Color.White else palette.textSecondary,
                                             modifier = Modifier
@@ -685,7 +689,7 @@ internal fun SettingsNavigation(
                             ) {
                                 Text(
                                     text = stringResource(R.string.settings_deck_collab_peer_count),
-                                    style = InstrumentType.monoCaption,
+                                    style = InstrumentType.caption,
                                     color = palette.textSecondary,
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -693,8 +697,8 @@ internal fun SettingsNavigation(
                                         val sel = io.gatta.core.agent.subagent.AgentCollabStore.defaultPeerCountState == cnt
                                         Text(
                                             text = stringResource(R.string.settings_deck_collab_peer_count_item, cnt),
-                                            style = InstrumentType.monoCaption.copy(
-                                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            style = InstrumentType.caption.copy(
+                                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
                                             ),
                                             color = if (sel) Color.White else palette.textSecondary,
                                             modifier = Modifier
@@ -742,7 +746,7 @@ internal fun SettingsNavigation(
                             ) {
                                 Text(
                                     text = stringResource(R.string.settings_deck_font_size_label),
-                                    style = InstrumentType.monoCaption,
+                                    style = InstrumentType.caption,
                                     color = palette.textSecondary,
                                 )
                                 Row(
@@ -756,7 +760,7 @@ internal fun SettingsNavigation(
                                     )
                                     Text(
                                         text = stringResource(R.string.instrument_action_typography_arrow),
-                                        style = InstrumentType.monoCaption.copy(fontWeight = FontWeight.SemiBold),
+                                        style = InstrumentType.caption.copy(fontWeight = FontWeight.SemiBold),
                                         color = palette.textMuted,
                                         modifier = Modifier.clickable(onClick = heroState.onOpenReading),
                                     )
@@ -837,9 +841,9 @@ private fun DomainChip(
     val palette = LocalInstrumentPalette.current
     Text(
         text = label,
-        style = InstrumentType.monoCaption.copy(
-            fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        style = InstrumentType.label.copy(
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         ),
         color = if (selected) Color.White else palette.textSecondary,
         maxLines = 1,
@@ -867,9 +871,10 @@ private fun BentoShortcutTile(
     val palette = LocalInstrumentPalette.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(palette.surface)
-            .border(0.75.dp, palette.lineSubtle, RoundedCornerShape(16.dp))
+            .instrumentSurface(
+                shape = RoundedCornerShape(18.dp),
+                elevation = InstrumentElevation.Raised,
+            )
             .clickable(onClick = onClick)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -896,7 +901,7 @@ private fun BentoShortcutTile(
         )
         Text(
             text = subtitle,
-            style = InstrumentType.monoCaption,
+            style = InstrumentType.caption,
             color = palette.textMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -915,9 +920,10 @@ private fun PermissionStatusTile(
     val palette = LocalInstrumentPalette.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.surface)
-            .border(0.75.dp, palette.lineSubtle, RoundedCornerShape(14.dp))
+            .instrumentSurface(
+                shape = RoundedCornerShape(16.dp),
+                elevation = InstrumentElevation.Raised,
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -927,7 +933,7 @@ private fun PermissionStatusTile(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = tag, style = InstrumentType.monoCaption, color = palette.textMuted)
+            Text(text = tag, style = InstrumentType.caption, color = palette.textMuted)
             Box(
                 modifier = Modifier
                     .size(6.dp)
@@ -977,12 +983,10 @@ private fun BentoSurfaceSwatchRow(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(if (selected) palette.accentSoft else palette.surface)
-                    .border(
-                        width = if (selected) 1.dp else 0.75.dp,
-                        color = if (selected) palette.accent else palette.lineSubtle,
-                        shape = RoundedCornerShape(15.dp),
+                    .instrumentSurface(
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = InstrumentElevation.Raised,
+                        borderColor = if (selected) palette.accent.copy(alpha = 0.65f) else null,
                     )
                     .clickable { onSelect(mode) }
                     .padding(10.dp),
@@ -1009,13 +1013,13 @@ private fun BentoSurfaceSwatchRow(
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
                         text = title,
-                        style = InstrumentType.monoBody.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                        style = InstrumentType.label.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
                         color = if (selected) palette.accent else palette.textPrimary,
                         maxLines = 1,
                     )
                     Text(
                         text = desc,
-                        style = InstrumentType.monoCaption.copy(fontSize = 9.5.sp),
+                        style = InstrumentType.caption.copy(fontSize = 10.sp),
                         color = palette.textMuted,
                         maxLines = 1,
                     )
@@ -1049,7 +1053,7 @@ private fun BentoSwitchLine(
             Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = InstrumentType.monoCaption.copy(lineHeight = 14.sp),
+                style = InstrumentType.caption.copy(lineHeight = 15.sp),
                 color = palette.textMuted,
             )
         }
@@ -1172,7 +1176,7 @@ private fun SafetyPolicyTesterDialog(
             ) {
                 Text(
                     text = stringResource(R.string.action_close),
-                    style = InstrumentType.monoBody.copy(fontWeight = FontWeight.SemiBold),
+                    style = InstrumentType.label.copy(fontWeight = FontWeight.SemiBold),
                     color = palette.accent,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))

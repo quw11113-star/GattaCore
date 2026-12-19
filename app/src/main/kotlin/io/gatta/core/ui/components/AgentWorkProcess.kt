@@ -119,18 +119,8 @@ internal fun AgentWorkProcess(
         )
         AnimatedVisibility(
             visible = bodyVisible,
-            enter = fadeIn(tween(160)) + expandVertically(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            ),
-            exit = fadeOut(tween(120)) + shrinkVertically(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            ),
+            enter = InstrumentMotion.expandVertical(),
+            exit = InstrumentMotion.collapseVertical(),
         ) {
             Column(modifier = Modifier.padding(bottom = 10.dp, top = 2.dp)) {
                 steps.forEachIndexed { index, step ->
@@ -492,7 +482,7 @@ internal fun ExpandChevron(
 ) {
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = InstrumentMotion.soft(),
         label = "expand_chevron",
     )
     Icon(

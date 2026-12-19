@@ -39,13 +39,14 @@ internal fun ChatSubagentCapsule(
 ) {
     if (running <= 0 && unread <= 0) return
     val colors = MiuixTheme.colorScheme
+    val palette = LocalInstrumentPalette.current
     Row(
         modifier = modifier
             .heightIn(min = 34.dp)
             .widthIn(min = 46.dp, max = 96.dp)
             .clip(RoundedCornerShape(17.dp))
-            .background(Color.White.copy(alpha = 0.065f))
-            .border(1.dp, Color.White.copy(alpha = 0.13f), RoundedCornerShape(17.dp))
+            .background(palette.surface)
+            .border(0.75.dp, palette.lineSubtle, RoundedCornerShape(17.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,

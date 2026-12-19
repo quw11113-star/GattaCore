@@ -5,8 +5,19 @@ import java.util.concurrent.TimeUnit
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+
+internal enum class SteeringSource {
+    USER,
+    SYSTEM,
+}
+
+internal data class SteeringEntry(
+    val text: String,
+    val source: SteeringSource,
+)
 
 internal class AgentRunController {
     private val resources = CopyOnWriteArraySet<CancellableResource>()
@@ -19,7 +30,8 @@ internal class AgentRunController {
 
     private val lock = ReentrantLock()
     private val pauseCondition = lock.newCondition()
-    private val steeringMessages = ArrayDeque<String>()
+    private val steeringMessages = ArrayDeque<SteeringEntry>()
+    private val interactiveWaitNanos = AtomicLong(0L)
     private var acceptingSteering = true
     @Volatile
     private var paused = false
@@ -41,32 +53,66 @@ internal class AgentRunController {
     }
 
     /**
-     * 将补充指令排入下一个 turn。steering 不取消当前模型请求或工具批次。
+     * 将用户补充指令排入下一个 turn。steering 不取消当前模型请求或工具批次。
      */
-    fun steer(text: String): Boolean {
+    fun steer(text: String): Boolean = enqueueSteering(text, SteeringSource.USER)
+
+    /**
+     * 将系统异步事件（如后台子智能体汇报或请示）排入下一个 turn，不与用户补充混为一谈。
+     */
+    fun steerSystem(text: String): Boolean = enqueueSteering(text, SteeringSource.SYSTEM)
+
+    private fun enqueueSteering(text: String, source: SteeringSource): Boolean {
         val prompt = text.trim()
         if (prompt.isBlank()) return false
         lock.withLock {
             if (cancelled || !acceptingSteering) return false
-            steeringMessages.addLast(prompt)
+            steeringMessages.addLast(SteeringEntry(prompt, source))
         }
         return true
     }
 
     /** 默认逐条消费，避免后来的补充指令越过前一条的模型回合。 */
-    fun pollSteeringMessage(): String? =
+    fun pollSteeringMessage(): String? = pollSteeringEntry()?.text
+
+    fun pollSteeringEntry(): SteeringEntry? =
         lock.withLock { steeringMessages.pollFirst() }
 
     /**
      * 自然结束前原子地消费最后一条 steering；若队列为空则永久关闭本 run 的接收入口。
      * 这样 Service 不会在 loop 已返回后仍把补充指令误报为已接收。
      */
-    fun pollSteeringOrSeal(): String? =
+    fun pollSteeringOrSeal(): String? = pollSteeringEntryOrSeal()?.text
+
+    fun pollSteeringEntryOrSeal(): SteeringEntry? =
         lock.withLock {
             steeringMessages.pollFirst()?.let { return it }
             acceptingSteering = false
             null
         }
+
+    /**
+     * 记录阻塞等待用户交互（如追问卡片、危险操作审批）的耗时，
+     * 供 AgentLoop 从单轮 300s 预算中扣除，避免用户看卡片思考过久触发误判超时。
+     */
+    inline fun <T> measureInteractiveWait(
+        nowNanos: () -> Long = System::nanoTime,
+        block: () -> T,
+    ): T {
+        val startedAt = nowNanos()
+        return try {
+            block()
+        } finally {
+            val elapsed = (nowNanos() - startedAt).coerceAtLeast(0L)
+            addInteractiveWaitNanos(elapsed)
+        }
+    }
+
+    fun addInteractiveWaitNanos(nanos: Long) {
+        if (nanos > 0L) interactiveWaitNanos.addAndGet(nanos)
+    }
+
+    fun drainInteractiveWaitNanos(): Long = interactiveWaitNanos.getAndSet(0L)
 
     val hasPendingSteering: Boolean
         get() = lock.withLock { steeringMessages.isNotEmpty() }

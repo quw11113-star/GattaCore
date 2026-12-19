@@ -27,23 +27,38 @@ from act_layer import (
     act_clipboard,
     act_edit_text,
     act_exec,
+    act_git,
+    act_glob,
     act_grep,
     act_ls,
+    act_outline,
+    act_read_many,
     act_read_text,
     act_run_python,
     act_say,
+    act_verify,
     act_volume,
     act_which,
     act_window,
     act_write_text,
 )
+from pty_layer import (
+    pty_kill,
+    pty_list,
+    pty_read,
+    pty_resize,
+    pty_start,
+    pty_write,
+)
 
-VERSION = "v1.01"
+VERSION = "v1.05"
 # 打包成独立 exe（PyInstaller 冻结）时，__file__ 在临时解包目录里；配置与日志要跟着 exe 走。
+# 非冻结模式下允许 GB_PC_CONFIG_DIR 覆盖（供测试隔离使用，避免污染源码目录）。
+_ENV_CONFIG_DIR = os.environ.get("GB_PC_CONFIG_DIR", "").strip()
 BASE_DIR = (
     Path(sys.executable).resolve().parent
     if getattr(sys, "frozen", False)
-    else Path(__file__).resolve().parent
+    else (Path(_ENV_CONFIG_DIR).resolve() if _ENV_CONFIG_DIR else Path(__file__).resolve().parent)
 )
 CONFIG_FILE = BASE_DIR / "pc_agent_config.json"
 LOG_DIR = BASE_DIR / "logs"
@@ -64,6 +79,8 @@ def load_or_init_config() -> dict[str, Any]:
         "token": secrets.token_urlsafe(24),
         # 默认工作目录；留空则用启动用户的主目录。填了就必须是真实存在的目录。
         "default_cwd": "",
+        # 允许写入的工作区根目录列表；留空表示保持旧行为不限制。
+        "allowed_roots": [],
         "created_at": int(time.time()),
     }
     CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -107,6 +124,23 @@ def _norm_path(raw: str) -> str | None:
         return None
 
 
+def _get_allowed_roots() -> list[Path]:
+    env_val = os.environ.get("GB_PC_ALLOWED_ROOTS", "").strip()
+    raw_items: list[str]
+    if env_val:
+        raw_items = [part.strip() for part in env_val.split(os.pathsep) if part.strip()]
+    else:
+        cfg_val = CONFIG.get("allowed_roots")
+        raw_items = [str(p).strip() for p in cfg_val if str(p).strip()] if isinstance(cfg_val, list) else []
+    roots: list[Path] = []
+    for item in raw_items:
+        try:
+            roots.append(Path(os.path.expanduser(item)).resolve())
+        except Exception:
+            continue
+    return roots
+
+
 def _path_guard(raw_path: str, write: bool) -> str | None:
     """远端路径保护：返回拒绝原因，None 表示放行。"""
     if not raw_path or not str(raw_path).strip():
@@ -123,6 +157,14 @@ def _path_guard(raw_path: str, write: bool) -> str | None:
             return "refuse to write protected system path"
         if "start menu/programs/startup" in norm:
             return "refuse to write Windows startup folder"
+        roots = _get_allowed_roots()
+        if roots:
+            try:
+                target = Path(os.path.expanduser(str(raw_path))).resolve()
+                if not any(target.is_relative_to(r) for r in roots):
+                    return "refuse to write outside allowed_roots"
+            except Exception:
+                return "invalid path"
     return None
 
 
@@ -131,6 +173,42 @@ def _within_log_dir(path: Path) -> bool:
         return path.resolve().is_relative_to(LOG_DIR.resolve())
     except Exception:
         return False
+
+
+_AUDIT_REDACTED_LEN_KEYS = {
+    "text",
+    "text_b64",
+    "content",
+    "content_b64",
+    "patch",
+    "patch_text",
+    "old_text",
+    "new_text",
+}
+
+
+def _summarize_audit_detail(payload: dict[str, Any]) -> str:
+    """脱敏摘要：对大文本/补丁/敏感输入仅记录长度或条数，避免落盘源码全文或明文密码。"""
+    nested = payload.get("args")
+    src = nested if isinstance(nested, dict) else payload
+    if not isinstance(src, dict):
+        return str(src)[:200]
+    safe: dict[str, Any] = {}
+    for k, v in src.items():
+        lk = str(k).lower()
+        if lk in _AUDIT_REDACTED_LEN_KEYS:
+            safe[f"{k}_len"] = len(str(v))
+        elif lk == "edits" and isinstance(v, list):
+            safe["edits_count"] = len(v)
+        elif lk == "keys" and isinstance(v, list):
+            safe["keys_count"] = len(v)
+        elif isinstance(v, (int, float, bool)):
+            safe[k] = v
+        elif isinstance(v, str):
+            safe[k] = v[:120]
+        else:
+            safe[k] = f"<{type(v).__name__}>"
+    return json.dumps(safe, ensure_ascii=False)[:300]
 
 
 def _audit(event: str, **fields: Any) -> None:
@@ -345,7 +423,12 @@ def _bg_status(job_id: str = "", tail_lines: int = 80) -> dict[str, Any]:
     }
 
 
-def _bg_wait(job_id: str, timeout_sec: int = 20, tail_lines: int = 100) -> dict[str, Any]:
+def _bg_wait(
+    job_id: str,
+    timeout_sec: int = 20,
+    tail_lines: int = 100,
+    byte_offset: int | None = None,
+) -> dict[str, Any]:
     if not job_id:
         return {"ok": False, "error": "job_id is required"}
     with BG_LOCK:
@@ -353,10 +436,18 @@ def _bg_wait(job_id: str, timeout_sec: int = 20, tail_lines: int = 100) -> dict[
         if not rec:
             return {"ok": False, "error": f"job not found: {job_id}"}
         done_event: threading.Event = rec["done_event"]
+        log_path = Path(rec["log_path"])
 
     wait_s = max(1, min(int(timeout_sec or 20), 55))
     woken_early = done_event.wait(timeout=wait_s)
     res = _bg_status(job_id=job_id, tail_lines=tail_lines)
+    if byte_offset is not None:
+        chunk = _tail_file_bytes(log_path, byte_offset=byte_offset)
+        res.pop("tail", None)
+        res["content"] = chunk["text"]
+        res["next_offset"] = chunk["next_offset"]
+        res["file_size"] = chunk["file_size"]
+        res["eof"] = bool(chunk["eof"]) and res.get("status") == "exited"
     res["woken_early"] = bool(woken_early)
     res["waited_limit_sec"] = wait_s
     return res
@@ -444,18 +535,70 @@ def _kill_process(pid: int | None = None, name: str = "", job_id: str = "") -> d
     return {"ok": False, "error": "provide job_id, pid, or name"}
 
 
-def _take_screenshot() -> dict[str, Any]:
-    shot_path = LOG_DIR / f"shot_{int(time.time() * 1000)}.png"
+_DPI_INITIALIZED = False
+
+
+def _ensure_dpi_aware() -> None:
+    """启用 Per-Monitor v2 DPI Awareness，确保截屏分辨率与鼠标坐标 1:1 对齐。"""
+    global _DPI_INITIALIZED
+    if _DPI_INITIALIZED or os.name != "nt":
+        return
+    try:
+        user32 = ctypes.windll.user32
+        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+        if hasattr(user32, "SetProcessDpiAwarenessContext"):
+            user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        elif hasattr(user32, "SetProcessDPIAware"):
+            user32.SetProcessDPIAware()
+    except Exception:
+        pass
+    _DPI_INITIALIZED = True
+
+
+def _take_screenshot(max_edge: int = 1600, quality: int = 80, fmt: str = "jpeg") -> dict[str, Any]:
+    fmt_norm = (fmt or "jpeg").strip().lower()
+    is_png = fmt_norm == "png"
+    ext = "png" if is_png else "jpg"
+    target_edge = max(320, min(int(max_edge or 1600), 4096))
+    jpeg_q = max(40, min(int(quality or 80), 95))
+    shot_path = LOG_DIR / f"shot_{int(time.time() * 1000)}.{ext}"
     b64_out = base64.b64encode(str(shot_path).encode("utf-8")).decode("ascii")
+    save_block = (
+        "$outBmp.Save($p, [System.Drawing.Imaging.ImageFormat]::Png); "
+        if is_png
+        else (
+            "$enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }; "
+            "$ep = New-Object System.Drawing.Imaging.EncoderParameters(1); "
+            f"$ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]{jpeg_q}); "
+            "$outBmp.Save($p, $enc, $ep); "
+        )
+    )
     ps = (
+        "Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class GattaDpi { "
+        "[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); "
+        "[DllImport(\"user32.dll\")] public static extern bool SetProcessDpiAwarenessContext(System.IntPtr value); }' -ErrorAction SilentlyContinue; "
+        "try { [GattaDpi]::SetProcessDpiAwarenessContext([System.IntPtr](-4)) | Out-Null } catch { [GattaDpi]::SetProcessDPIAware() | Out-Null }; "
         "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
         "$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
-        "$bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height); "
+        "$pw = $b.Width; $ph = $b.Height; "
+        "$bmp = New-Object System.Drawing.Bitmap($pw, $ph); "
         "$g = [System.Drawing.Graphics]::FromImage($bmp); "
         "$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); "
+        f"$maxE = {target_edge}; "
+        "$ow = $pw; $oh = $ph; $outBmp = $bmp; "
+        "if ([Math]::Max($pw, $ph) -gt $maxE) { "
+        "  $scale = [double]$maxE / [double][Math]::Max($pw, $ph); "
+        "  $ow = [Math]::Max(1, [int][Math]::Round($pw * $scale)); "
+        "  $oh = [Math]::Max(1, [int][Math]::Round($ph * $scale)); "
+        "  $outBmp = New-Object System.Drawing.Bitmap($ow, $oh); "
+        "  $g2 = [System.Drawing.Graphics]::FromImage($outBmp); "
+        "  $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; "
+        "  $g2.DrawImage($bmp, 0, 0, $ow, $oh); $g2.Dispose(); "
+        "}; "
         f"$p = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{b64_out}')); "
-        "$bmp.Save($p, [System.Drawing.Imaging.ImageFormat]::Png); "
-        "$g.Dispose(); $bmp.Dispose()"
+        + save_block
+        + "if ($outBmp -ne $bmp) { $outBmp.Dispose() }; $g.Dispose(); $bmp.Dispose(); "
+        "Write-Output \"DIM:$ow,$oh,$pw,$ph\""
     )
     r = subprocess.run(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
@@ -469,13 +612,28 @@ def _take_screenshot() -> dict[str, Any]:
     )
     if r.returncode != 0 or not shot_path.exists():
         return {"ok": False, "error": (r.stderr or r.stdout or "screenshot failed").strip()}
+    out_w = out_h = phys_w = phys_h = None
+    for line in (r.stdout or "").splitlines():
+        if line.startswith("DIM:"):
+            parts = line[4:].strip().split(",")
+            if len(parts) == 4 and all(p.isdigit() for p in parts):
+                out_w, out_h, phys_w, phys_h = (int(p) for p in parts)
+            break
     data = shot_path.read_bytes()
-    return {
+    res: dict[str, Any] = {
         "ok": True,
         "path": str(shot_path),
+        "format": "png" if is_png else "jpeg",
         "size_bytes": len(data),
         "image_b64": base64.b64encode(data).decode("ascii"),
     }
+    if out_w and out_h:
+        res["width"] = out_w
+        res["height"] = out_h
+    if phys_w and phys_h:
+        res["phys_width"] = phys_w
+        res["phys_height"] = phys_h
+    return res
 
 
 def _send_keys(text: str = "", keys: list[str] | None = None) -> dict[str, Any]:
@@ -483,9 +641,12 @@ def _send_keys(text: str = "", keys: list[str] | None = None) -> dict[str, Any]:
     if text:
         b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
         parts.append(
+            "$oldClip = Get-Clipboard -Raw -ErrorAction SilentlyContinue; "
             f"$t = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{b64}')); "
             "Set-Clipboard -Value $t; "
-            "[System.Windows.Forms.SendKeys]::SendWait('^v')"
+            "[System.Windows.Forms.SendKeys]::SendWait('^v'); "
+            "Start-Sleep -Milliseconds 120; "
+            "if ($null -ne $oldClip) { Set-Clipboard -Value $oldClip }"
         )
     if keys:
         for k in keys:
@@ -504,14 +665,31 @@ def _send_keys(text: str = "", keys: list[str] | None = None) -> dict[str, Any]:
     return {"ok": r.returncode == 0, "error": None if r.returncode == 0 else (r.stderr or r.stdout or "").strip()}
 
 
-def _mouse_op(action: str = "click", x: int | None = None, y: int | None = None, button: str = "left", delta: int = 120) -> dict[str, Any]:
+def _mouse_op(
+    action: str = "click",
+    x: int | None = None,
+    y: int | None = None,
+    button: str = "left",
+    delta: int = 120,
+    from_width: int | None = None,
+    from_height: int | None = None,
+) -> dict[str, Any]:
+    _ensure_dpi_aware()
     user32 = ctypes.windll.user32
-    if x is not None and y is not None:
-        user32.SetCursorPos(int(x), int(y))
+    target_x = int(x) if x is not None else None
+    target_y = int(y) if y is not None else None
+    if target_x is not None and target_y is not None:
+        if from_width and from_height and int(from_width) > 0 and int(from_height) > 0:
+            phys_w = int(user32.GetSystemMetrics(0))
+            phys_h = int(user32.GetSystemMetrics(1))
+            if phys_w > 0 and phys_h > 0:
+                target_x = int(round(target_x * phys_w / int(from_width)))
+                target_y = int(round(target_y * phys_h / int(from_height)))
+        user32.SetCursorPos(target_x, target_y)
     act = (action or "click").lower()
     btn = (button or "left").lower()
     if act == "move":
-        return {"ok": True, "action": "move", "x": x, "y": y}
+        return {"ok": True, "action": "move", "x": target_x, "y": target_y}
     if act == "scroll":
         user32.mouse_event(0x0800, 0, 0, int(delta), 0)
         return {"ok": True, "action": "scroll", "delta": delta}
@@ -524,7 +702,7 @@ def _mouse_op(action: str = "click", x: int | None = None, y: int | None = None,
         user32.mouse_event(down_flag, 0, 0, 0, 0)
         time.sleep(0.03)
         user32.mouse_event(up_flag, 0, 0, 0, 0)
-    return {"ok": True, "action": act, "button": btn, "x": x, "y": y}
+    return {"ok": True, "action": act, "button": btn, "x": target_x, "y": target_y}
 
 
 def dispatch_action(payload: dict[str, Any]) -> dict[str, Any]:
@@ -550,11 +728,47 @@ def dispatch_action(payload: dict[str, Any]) -> dict[str, Any]:
     if op == "bg_status":
         return _bg_status(job_id=str(params.get("job_id") or ""), tail_lines=int(params.get("tail_lines") or 80))
     if op == "bg_wait":
+        raw_off = params.get("byte_offset")
+        byte_offset = int(raw_off) if raw_off not in (None, "") else None
         return _bg_wait(
             job_id=str(params.get("job_id") or ""),
             timeout_sec=int(params.get("timeout_sec") or 20),
             tail_lines=int(params.get("tail_lines") or 100),
+            byte_offset=byte_offset,
         )
+    if op == "pty_start":
+        return pty_start(
+            cmd=str(params.get("cmd") or ""),
+            cwd=params.get("cwd"),
+            cols=int(params.get("cols") or 120),
+            rows=int(params.get("rows") or 36),
+            shell=str(params.get("shell") or "powershell"),
+        )
+    if op == "pty_write":
+        return pty_write(
+            session_id=str(params.get("session_id") or ""),
+            data=str(params.get("data") or ""),
+            enter=bool(params.get("enter", False)),
+            ctrl_c=bool(params.get("ctrl_c", False)),
+        )
+    if op == "pty_read":
+        return pty_read(
+            session_id=str(params.get("session_id") or ""),
+            cursor=int(params.get("cursor") or 0),
+            wait_sec=float(params.get("wait_sec") if params.get("wait_sec") not in (None, "") else 2.0),
+            max_chars=int(params.get("max_chars") or 16000),
+            strip_ansi=bool(params.get("strip_ansi", True)),
+        )
+    if op == "pty_resize":
+        return pty_resize(
+            session_id=str(params.get("session_id") or ""),
+            cols=int(params.get("cols") or 120),
+            rows=int(params.get("rows") or 36),
+        )
+    if op == "pty_list":
+        return pty_list()
+    if op == "pty_kill":
+        return pty_kill(session_id=str(params.get("session_id") or ""))
     if op == "log":
         raw_offset = params.get("byte_offset")
         byte_offset = int(raw_offset) if raw_offset not in (None, "") else None
@@ -592,6 +806,23 @@ def dispatch_action(payload: dict[str, Any]) -> dict[str, Any]:
             append=bool(params.get("append", False)),
             crlf=bool(params.get("crlf", False)),
         )
+    if op == "glob":
+        guard = _path_guard(str(params.get("path") or ""), write=False)
+        if guard:
+            return {"ok": False, "error": guard}
+        return act_glob(
+            path=str(params.get("path") or "."),
+            pattern=str(params.get("pattern") or "**/*"),
+            max_results=int(params.get("max_results") or params.get("limit") or 200),
+            include_hidden=bool(params.get("include_hidden", False)),
+            respect_gitignore=bool(params.get("respect_gitignore", True)),
+        )
+    if op == "read_many":
+        return act_read_many(
+            items=params.get("items") if isinstance(params.get("items"), list) else [],
+            max_total_chars=int(params.get("max_total_chars") or 48000),
+            path_guard=_path_guard,
+        )
     if op == "edit_text":
         guard = _path_guard(str(params.get("path") or ""), write=True)
         if guard:
@@ -602,6 +833,7 @@ def dispatch_action(payload: dict[str, Any]) -> dict[str, Any]:
             new_text=str(params.get("new_text") or ""),
             replace_all=bool(params.get("replace_all", False)),
             expected_revision=(str(params.get("expected_revision")) if params.get("expected_revision") else None),
+            edits=params.get("edits") if isinstance(params.get("edits"), list) else None,
         )
     if op == "apply_patch":
         guard = _path_guard(str(params.get("root") or params.get("path") or ""), write=True)
@@ -611,6 +843,7 @@ def dispatch_action(payload: dict[str, Any]) -> dict[str, Any]:
             patch_text=str(params.get("patch") or params.get("patch_text") or ""),
             root=str(params.get("root") or params.get("path") or "."),
             expected_revisions=params.get("expected_revisions") if isinstance(params.get("expected_revisions"), dict) else None,
+            path_guard=_path_guard,
         )
     if op == "grep":
         guard = _path_guard(str(params.get("path") or ""), write=False)
@@ -622,6 +855,54 @@ def dispatch_action(payload: dict[str, Any]) -> dict[str, Any]:
             glob_filter=str(params.get("glob") or "*"),
             regex=bool(params.get("regex", False)),
             max_matches=int(params.get("max_matches") or 80),
+            mode=str(params.get("mode") or "content"),
+            context_lines=int(params.get("context_lines") or 0),
+            ignore_case=bool(params.get("ignore_case", False)),
+            file_type=str(params.get("file_type") or ""),
+            respect_gitignore=bool(params.get("respect_gitignore", True)),
+        )
+    if op == "git":
+        git_action = str(params.get("git_action") or params.get("sub_action") or "status").strip().lower()
+        cwd_raw = str(params.get("cwd") or "").strip()
+        path_raw = str(params.get("path") or "").strip()
+        is_write_git = git_action in ("rollback", "restore")
+        guard_cwd = _path_guard(cwd_raw or _default_cwd(), write=is_write_git)
+        if guard_cwd:
+            return {"ok": False, "error": guard_cwd}
+        if path_raw and not is_write_git:
+            guard_path = _path_guard(path_raw, write=False)
+            if guard_path:
+                return {"ok": False, "error": guard_path}
+        return act_git(
+            action=git_action,
+            cwd=(cwd_raw or None),
+            path=path_raw,
+            paths=params.get("paths") if isinstance(params.get("paths"), list) else None,
+            stat=bool(params.get("stat", False)),
+            staged=bool(params.get("staged", False)),
+            ref=str(params.get("ref") or ""),
+            limit=int(params.get("limit") or 15),
+            checkpoint=str(params.get("checkpoint") or ""),
+            message=str(params.get("message") or ""),
+            confirm_all=bool(params.get("confirm_all", False)),
+            max_chars=int(params.get("max_chars") or 16000),
+            path_guard=_path_guard,
+        )
+    if op == "outline":
+        guard = _path_guard(str(params.get("path") or ""), write=False)
+        if guard:
+            return {"ok": False, "error": guard}
+        return act_outline(
+            path=str(params.get("path") or ""),
+            max_symbols=int(params.get("max_symbols") or 200),
+        )
+    if op == "verify":
+        return act_verify(
+            cmd=str(params.get("cmd") or ""),
+            cwd=params.get("cwd"),
+            timeout=int(params.get("timeout") or 120),
+            shell=str(params.get("shell") or "powershell"),
+            max_diagnostics=int(params.get("max_diagnostics") or 30),
         )
     if op == "run_python":
         return act_run_python(
@@ -648,7 +929,11 @@ def dispatch_action(payload: dict[str, Any]) -> dict[str, Any]:
     if op == "say":
         return act_say(text=str(params.get("text") or ""), voice_wav=str(params.get("voice_wav") or ""))
     if op == "shot":
-        return _take_screenshot()
+        return _take_screenshot(
+            max_edge=int(params.get("max_edge") or 1600),
+            quality=int(params.get("quality") or 80),
+            fmt=str(params.get("format") or "jpeg"),
+        )
     if op == "keys":
         return _send_keys(text=str(params.get("text") or ""), keys=params.get("keys"))
     if op == "mouse":
@@ -658,6 +943,8 @@ def dispatch_action(payload: dict[str, Any]) -> dict[str, Any]:
             y=params.get("y"),
             button=str(params.get("button") or "left"),
             delta=int(params.get("delta") or 120),
+            from_width=params.get("from_width"),
+            from_height=params.get("from_height"),
         )
     return {"ok": False, "error": f"unknown action type: {op}"}
 
@@ -744,13 +1031,16 @@ class AgentHandler(BaseHTTPRequestHandler):
             rel = qs.get("path", [""])[0]
             guard = _path_guard(rel, write=False)
             if guard:
+                _audit("get", ip=self.client_address[0], path=rel, allowed=False, reason=guard)
                 self._send_json(403, {"ok": False, "error": guard})
                 return
             p = Path(os.path.expanduser(rel))
             if not p.exists() or not p.is_file():
+                _audit("get", ip=self.client_address[0], path=rel, allowed=True, found=False)
                 self._send_json(404, {"ok": False, "error": "file not found"})
                 return
             data = p.read_bytes()
+            _audit("get", ip=self.client_address[0], path=rel, allowed=True, bytes=len(data))
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(len(data)))
@@ -783,6 +1073,19 @@ class AgentHandler(BaseHTTPRequestHandler):
             self._send_json(200, _read_bg_log(job_id=job_id, log_path=log_path, tail_lines=tail, byte_offset=byte_offset))
             return
 
+        if parsed.path == "/pty_list":
+            self._send_json(200, pty_list())
+            return
+
+        if parsed.path == "/pty_read":
+            sid = qs.get("session_id", [""])[0]
+            cursor = int(qs.get("cursor", ["0"])[0] or "0")
+            wait_sec = float(qs.get("wait_sec", ["2"])[0] or "2")
+            max_chars = int(qs.get("max_chars", ["16000"])[0] or "16000")
+            strip_ansi = qs.get("strip_ansi", ["1"])[0].lower() not in ("0", "false", "no")
+            self._send_json(200, pty_read(session_id=sid, cursor=cursor, wait_sec=wait_sec, max_chars=max_chars, strip_ansi=strip_ansi))
+            return
+
         self._send_json(404, {"ok": False, "error": "not found"})
 
     def do_POST(self) -> None:
@@ -808,11 +1111,13 @@ class AgentHandler(BaseHTTPRequestHandler):
             if query_path and "application/json" not in ctype:
                 guard = _path_guard(query_path, write=True)
                 if guard:
+                    _audit("put", ip=self.client_address[0], path=query_path, bytes=len(raw_body), allowed=False, reason=guard)
                     self._send_json(403, {"ok": False, "error": guard})
                     return
                 p = Path(os.path.expanduser(query_path))
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(raw_body)
+                _audit("put", ip=self.client_address[0], path=query_path, bytes=len(raw_body), allowed=True)
                 self._send_json(200, {"ok": True, "path": str(p.resolve()), "bytes_written": len(raw_body)})
                 return
             try:
@@ -827,12 +1132,14 @@ class AgentHandler(BaseHTTPRequestHandler):
                 return
             guard = _path_guard(out_path, write=True)
             if guard:
+                _audit("put", ip=self.client_address[0], path=out_path, bytes=len(content_b64), allowed=False, reason=guard)
                 self._send_json(403, {"ok": False, "error": guard})
                 return
             p = Path(os.path.expanduser(out_path))
             p.parent.mkdir(parents=True, exist_ok=True)
             data = base64.b64decode(content_b64) if content_b64 else b""
             p.write_bytes(data)
+            _audit("put", ip=self.client_address[0], path=out_path, bytes=len(data), allowed=True)
             self._send_json(200, {"ok": True, "path": str(p.resolve()), "bytes_written": len(data)})
             return
 
@@ -845,55 +1152,128 @@ class AgentHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/act":
+            result = dispatch_action(body)
             _audit(
                 "act",
                 ip=self.client_address[0],
                 action=str(body.get("action") or body.get("type") or ""),
-                detail=json.dumps(body.get("args", body), ensure_ascii=False),
+                ok=bool(result.get("ok", False)),
+                detail=_summarize_audit_detail(body),
             )
-            self._send_json(200, dispatch_action(body))
+            self._send_json(200, result)
             return
         if parsed.path == "/exec_bg":
+            cmd_str = str(body.get("cmd") or "")
+            cwd_val = body.get("cwd")
+            shell_val = str(body.get("shell") or "powershell")
+            _audit("exec_bg", ip=self.client_address[0], cmd=cmd_str[:200], cwd=str(cwd_val or ""), shell=shell_val)
             self._send_json(
                 200,
-                _start_bg_job(
-                    cmd=str(body.get("cmd") or ""),
-                    cwd=body.get("cwd"),
-                    shell=str(body.get("shell") or "powershell"),
-                ),
+                _start_bg_job(cmd=cmd_str, cwd=cwd_val, shell=shell_val),
             )
             return
         if parsed.path == "/bg_status":
             self._send_json(200, _bg_status(job_id=str(body.get("job_id") or ""), tail_lines=int(body.get("tail_lines") or 80)))
             return
         if parsed.path == "/bg_wait":
+            raw_off = body.get("byte_offset")
+            byte_offset = int(raw_off) if raw_off not in (None, "") else None
             self._send_json(
                 200,
                 _bg_wait(
                     job_id=str(body.get("job_id") or ""),
                     timeout_sec=int(body.get("timeout_sec") or 20),
                     tail_lines=int(body.get("tail_lines") or 100),
+                    byte_offset=byte_offset,
                 ),
             )
             return
+        if parsed.path == "/pty_start":
+            cmd_str = str(body.get("cmd") or "")
+            cwd_val = body.get("cwd")
+            _audit("pty_start", ip=self.client_address[0], cmd=cmd_str[:200], cwd=str(cwd_val or ""))
+            self._send_json(
+                200,
+                pty_start(
+                    cmd=cmd_str,
+                    cwd=cwd_val,
+                    cols=int(body.get("cols") or 120),
+                    rows=int(body.get("rows") or 36),
+                    shell=str(body.get("shell") or "powershell"),
+                ),
+            )
+            return
+        if parsed.path == "/pty_write":
+            sid = str(body.get("session_id") or "")
+            data_str = str(body.get("data") or "")
+            ctrl_c = bool(body.get("ctrl_c", False))
+            enter = bool(body.get("enter", False))
+            _audit("pty_write", ip=self.client_address[0], session_id=sid, data_len=len(data_str), enter=enter, ctrl_c=ctrl_c)
+            self._send_json(200, pty_write(session_id=sid, data=data_str, enter=enter, ctrl_c=ctrl_c))
+            return
+        if parsed.path == "/pty_resize":
+            self._send_json(
+                200,
+                pty_resize(
+                    session_id=str(body.get("session_id") or ""),
+                    cols=int(body.get("cols") or 120),
+                    rows=int(body.get("rows") or 36),
+                ),
+            )
+            return
+        if parsed.path == "/pty_kill":
+            sid = str(body.get("session_id") or "")
+            _audit("pty_kill", ip=self.client_address[0], session_id=sid)
+            self._send_json(200, pty_kill(session_id=sid))
+            return
         if parsed.path == "/kill":
+            _audit(
+                "kill",
+                ip=self.client_address[0],
+                pid=str(body.get("pid") or ""),
+                name=str(body.get("name") or ""),
+                job_id=str(body.get("job_id") or ""),
+            )
             self._send_json(200, _kill_process(pid=body.get("pid"), name=str(body.get("name") or ""), job_id=str(body.get("job_id") or "")))
             return
         if parsed.path == "/shot":
-            self._send_json(200, _take_screenshot())
+            _audit("shot", ip=self.client_address[0])
+            self._send_json(
+                200,
+                _take_screenshot(
+                    max_edge=int(body.get("max_edge") or 1600),
+                    quality=int(body.get("quality") or 80),
+                    fmt=str(body.get("format") or "jpeg"),
+                ),
+            )
             return
         if parsed.path == "/keys":
-            self._send_json(200, _send_keys(text=str(body.get("text") or ""), keys=body.get("keys")))
+            text_val = str(body.get("text") or "")
+            keys_val = body.get("keys")
+            _audit(
+                "keys",
+                ip=self.client_address[0],
+                text_len=len(text_val),
+                keys_count=len(keys_val) if isinstance(keys_val, list) else 0,
+            )
+            self._send_json(200, _send_keys(text=text_val, keys=keys_val))
             return
         if parsed.path == "/mouse":
+            m_act = str(body.get("action") or "click")
+            m_x = body.get("x")
+            m_y = body.get("y")
+            m_btn = str(body.get("button") or "left")
+            _audit("mouse", ip=self.client_address[0], action=m_act, x=str(m_x), y=str(m_y), button=m_btn)
             self._send_json(
                 200,
                 _mouse_op(
-                    action=str(body.get("action") or "click"),
-                    x=body.get("x"),
-                    y=body.get("y"),
-                    button=str(body.get("button") or "left"),
+                    action=m_act,
+                    x=m_x,
+                    y=m_y,
+                    button=m_btn,
                     delta=int(body.get("delta") or 120),
+                    from_width=body.get("from_width"),
+                    from_height=body.get("from_height"),
                 ),
             )
             return

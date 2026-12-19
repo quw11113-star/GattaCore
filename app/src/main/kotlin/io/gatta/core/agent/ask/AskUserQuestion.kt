@@ -173,6 +173,21 @@ internal object AskUserQuestionHub {
         submit(emptyList())
     }
 
+    /** 仅当当前卡片就是指定 requestId 时才关闭并唤醒等待方，避免误取消后续新卡片。 */
+    fun cancel(requestId: String) {
+        val target: CancellableContinuation<List<AskAnswer>>?
+        synchronized(lock) {
+            if (state.pending?.requestId != requestId) return
+            target = waiter
+            waiter = null
+            state = AskCardState()
+            mutableState.value = state
+        }
+        if (target != null && target.isActive) {
+            target.resume(emptyList())
+        }
+    }
+
     fun clear() {
         val pendingWaiter: CancellableContinuation<List<AskAnswer>>?
         synchronized(lock) {

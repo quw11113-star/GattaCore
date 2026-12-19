@@ -91,13 +91,14 @@ internal fun ApiQuotaChip(modifier: Modifier = Modifier, compact: Boolean = fals
     val canQuery = mode == ApiQuotaMode.SUPPORTED
 
     Box(modifier = modifier) {
+        val palette = LocalInstrumentPalette.current
         Box(
             modifier = Modifier
                 .heightIn(min = 34.dp)
                 .widthIn(min = 42.dp, max = if (compact) 72.dp else 92.dp)
                 .clip(RoundedCornerShape(17.dp))
-                .background(Color.White.copy(alpha = 0.065f))
-                .border(1.dp, Color.White.copy(alpha = 0.13f), RoundedCornerShape(17.dp))
+                .background(palette.surface)
+                .border(0.75.dp, palette.lineSubtle, RoundedCornerShape(17.dp))
                 .clickable {
                     showDetail = true
                     if (canQuery && current == null && !refreshing) {

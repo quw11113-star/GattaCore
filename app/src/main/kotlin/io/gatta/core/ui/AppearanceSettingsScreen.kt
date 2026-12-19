@@ -1,7 +1,9 @@
 package io.gatta.core.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
+import io.gatta.core.ui.components.InstrumentMotion
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -161,8 +163,8 @@ internal fun AppearanceSettingsScreen(
                 )
                 AnimatedVisibility(
                     visible = appearance.monetEnabled,
-                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                    enter = expandVertically(tween(220, easing = InstrumentMotion.Emphasized), expandFrom = Alignment.Top) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(180, easing = InstrumentMotion.EmphasizedAccelerate), shrinkTowards = Alignment.Top) + fadeOut(tween(120)),
                 ) {
                     Column {
                         GattaPreferenceDivider(hasLeading = false)
@@ -229,8 +231,8 @@ internal fun AppearanceSettingsScreen(
                 )
                 AnimatedVisibility(
                     visible = appearance.blurEnabled && blurSupported,
-                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                    enter = expandVertically(tween(220, easing = InstrumentMotion.Emphasized), expandFrom = Alignment.Top) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(180, easing = InstrumentMotion.EmphasizedAccelerate), shrinkTowards = Alignment.Top) + fadeOut(tween(120)),
                 ) {
                     // AnimatedVisibility 的内容按层叠摆放，分割线和行必须包进 Column 才会上下排列。
                     Column {

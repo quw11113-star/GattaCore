@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -87,6 +89,23 @@ internal fun InstrumentMinimalEmptyStage(
         "GATTA CORE · READY"
     }
 
+    val emblemEnter = remember(conversationId) { Animatable(0f) }
+    val greetingEnter = remember(conversationId) { Animatable(0f) }
+    val captionEnter = remember(conversationId) { Animatable(0f) }
+    LaunchedEffect(conversationId) {
+        launch {
+            emblemEnter.animateTo(1f, tween(420, easing = InstrumentMotion.Emphasized))
+        }
+        launch {
+            delay(80)
+            greetingEnter.animateTo(1f, tween(420, easing = InstrumentMotion.Emphasized))
+        }
+        launch {
+            delay(160)
+            captionEnter.animateTo(1f, tween(420, easing = InstrumentMotion.Emphasized))
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -104,6 +123,14 @@ internal fun InstrumentMinimalEmptyStage(
                     avatarPath = character.avatarPath,
                     size = 76.dp,
                     shape = CircleShape,
+                    modifier = Modifier.graphicsLayer {
+                        val v = emblemEnter.value
+                        alpha = v
+                        val s = 0.92f + 0.08f * v
+                        scaleX = s
+                        scaleY = s
+                        translationY = (1f - v) * 6.dp.toPx()
+                    },
                 )
                 Spacer(Modifier.height(14.dp))
                 Text(
@@ -112,6 +139,11 @@ internal fun InstrumentMinimalEmptyStage(
                     fontWeight = FontWeight.Medium,
                     color = palette.textPrimary,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.graphicsLayer {
+                        val v = greetingEnter.value
+                        alpha = v
+                        translationY = (1f - v) * 6.dp.toPx()
+                    },
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -119,6 +151,11 @@ internal fun InstrumentMinimalEmptyStage(
                     fontSize = 13.sp,
                     color = palette.textSecondary,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.graphicsLayer {
+                        val v = captionEnter.value
+                        alpha = v
+                        translationY = (1f - v) * 6.dp.toPx()
+                    },
                 )
             } else {
                 OrigamiCatEarsEmblem(
@@ -129,6 +166,14 @@ internal fun InstrumentMinimalEmptyStage(
                     } else {
                         Color(0xFF91AFFF).copy(alpha = 0.22f)
                     },
+                    modifier = Modifier.graphicsLayer {
+                        val v = emblemEnter.value
+                        alpha = v
+                        val s = 0.92f + 0.08f * v
+                        scaleX = s
+                        scaleY = s
+                        translationY = (1f - v) * 6.dp.toPx()
+                    },
                 )
                 Spacer(Modifier.height(14.dp))
                 Text(
@@ -138,6 +183,11 @@ internal fun InstrumentMinimalEmptyStage(
                     letterSpacing = 0.3.sp,
                     color = palette.textPrimary,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.graphicsLayer {
+                        val v = greetingEnter.value
+                        alpha = v
+                        translationY = (1f - v) * 6.dp.toPx()
+                    },
                 )
                 Spacer(Modifier.height(7.dp))
                 Text(
@@ -148,6 +198,11 @@ internal fun InstrumentMinimalEmptyStage(
                     letterSpacing = 1.2.sp,
                     color = palette.textMuted,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.graphicsLayer {
+                        val v = captionEnter.value
+                        alpha = v
+                        translationY = (1f - v) * 6.dp.toPx()
+                    },
                 )
             }
         }

@@ -33,10 +33,10 @@ internal object AgentSubagentToolCatalog {
             append("You can freely spawn as many specialized ephemeral subagents as needed for the conversation without saving them to disk, ")
             append("or use one of the preset types below. When multiple independent subtasks can run in parallel, issue multiple `subagent` tool calls in the same turn — the runtime executes them concurrently.\n\n")
             append("Writing the prompt:\n")
-            append("- A fresh subagent starts with zero conversation history. State the goal clearly and include any known file paths, time ranges, package names, or constraints.\n")
+            append("- A fresh subagent starts with zero conversation history. State the goal clearly and include any known file paths, expected output file paths/formats, workspace environment (`android` or `linux`), time ranges, package names, or constraints.\n")
             append("- Prefer resuming an existing subagent (pass its `resume` id) when continuing earlier work so it retains its prior context.\n")
-            append("- For ad-hoc specialized roles (e.g. `bill-analyzer`, `log-auditor`, `schedule-checker`), pass the role name in `subagent_type` and optionally specify `role` — it runs immediately as an ephemeral subagent. Tool access inherits the parent runtime/configuration; only GUI interaction and recursive subagent tools are blocked.\n")
-            append("- Synchronous subagent output is returned in this call. Detached async tasks return a task_id; use `subagent_tasks` to list this conversation's tasks and `subagent_task_result` to read a completed result. Summarize relevant findings for the user in your own reply.\n\n")
+            append("- For ad-hoc specialized roles (e.g. `bill-analyzer`, `log-auditor`, `schedule-checker`), pass the role name in `subagent_type` and optionally specify `role` — it runs immediately as an ephemeral subagent. Tool access inherits the parent runtime/configuration; only GUI interaction, user-question prompts, and recursive subagent tools are blocked.\n")
+            append("- Synchronous subagent output is returned in this call. Detached async tasks return a task_id; use `subagent_tasks` to list this conversation's tasks and `subagent_task_result` to read a completed (or failed/timed-out partial) result, including the runtime-verified `files` list (`path`, `tool`, `environment`, `identity`, `size_bytes`). Read or verify key files with matching `environment`/`identity` before summarizing for the user.\n\n")
             append("Preset agent types (or pass any custom kebab-case `subagent_type` for an ephemeral subagent):\n")
             append(profileLines)
         }

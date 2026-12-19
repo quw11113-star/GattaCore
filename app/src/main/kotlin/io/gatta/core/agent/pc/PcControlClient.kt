@@ -35,7 +35,7 @@ internal object PcControlClient {
     private val clientCache = java.util.concurrent.ConcurrentHashMap<Int, OkHttpClient>()
 
     /** 幂等只读 pc_act action 白名单：仅这些动作允许陈旧连接重试。 */
-    private val IDEMPOTENT_ACT_ACTIONS = setOf("ls", "read_text", "grep", "which", "bg_status", "log")
+    private val IDEMPOTENT_ACT_ACTIONS = setOf("ls", "glob", "read_text", "read_many", "grep", "outline", "which", "bg_status", "log", "pty_list", "pty_read")
 
     private fun clientFor(seconds: Int): OkHttpClient = clientCache.computeIfAbsent(seconds) {
         AgentHttpClient.client.newBuilder()
@@ -130,6 +130,7 @@ internal object PcControlClient {
         jobId: String,
         timeoutSec: Int = 20,
         tail: Int = 100,
+        byteOffset: Int? = null,
     ): Result {
         val check = prepare(settings)
         if (check is Result.Failure) return check
@@ -137,11 +138,109 @@ internal object PcControlClient {
             .put("job_id", jobId)
             .put("timeout_sec", timeoutSec.coerceIn(5, 55))
             .put("tail_lines", tail.coerceIn(1, 400))
+        if (byteOffset != null) payload.put("byte_offset", byteOffset.coerceAtLeast(0))
         val request = Request.Builder()
             .url(endpoint(settings, "/bg_wait"))
             .post(payload.toString().toRequestBody(jsonMedia))
             .build()
         return execute(settings, request, timeoutOverride = 65)
+    }
+
+    suspend fun ptyStart(
+        settings: PcControlSettings,
+        cmd: String = "",
+        cwd: String? = null,
+        cols: Int = 120,
+        rows: Int = 36,
+        shell: String = "powershell",
+    ): Result {
+        val check = prepare(settings)
+        if (check is Result.Failure) return check
+        val payload = org.json.JSONObject()
+            .put("cmd", cmd)
+            .put("cols", cols.coerceIn(20, 400))
+            .put("rows", rows.coerceIn(5, 200))
+            .put("shell", shell)
+        if (!cwd.isNullOrBlank()) payload.put("cwd", cwd)
+        val request = Request.Builder()
+            .url(endpoint(settings, "/pty_start"))
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        return execute(settings, request)
+    }
+
+    suspend fun ptyWrite(
+        settings: PcControlSettings,
+        sessionId: String,
+        data: String = "",
+        enter: Boolean = false,
+        ctrlC: Boolean = false,
+    ): Result {
+        val check = prepare(settings)
+        if (check is Result.Failure) return check
+        val payload = org.json.JSONObject()
+            .put("session_id", sessionId)
+            .put("data", data)
+            .put("enter", enter)
+            .put("ctrl_c", ctrlC)
+        val request = Request.Builder()
+            .url(endpoint(settings, "/pty_write"))
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        return execute(settings, request)
+    }
+
+    suspend fun ptyRead(
+        settings: PcControlSettings,
+        sessionId: String,
+        cursor: Int = 0,
+        waitSec: Double = 2.0,
+        maxChars: Int = 16000,
+        stripAnsi: Boolean = true,
+    ): Result {
+        val check = prepare(settings)
+        if (check is Result.Failure) return check
+        val query = buildString {
+            append("session_id=").append(java.net.URLEncoder.encode(sessionId, "UTF-8"))
+            append("&cursor=").append(cursor.coerceAtLeast(0))
+            append("&wait_sec=").append(waitSec.coerceIn(0.0, 30.0))
+            append("&max_chars=").append(maxChars.coerceIn(500, 64000))
+            append("&strip_ansi=").append(if (stripAnsi) "1" else "0")
+        }
+        val request = Request.Builder().url(endpoint(settings, "/pty_read", query)).get().build()
+        return execute(settings, request, timeoutOverride = (waitSec.toInt() + 15).coerceAtLeast(25), isIdempotentRead = true)
+    }
+
+    suspend fun ptyResize(settings: PcControlSettings, sessionId: String, cols: Int = 120, rows: Int = 36): Result {
+        val check = prepare(settings)
+        if (check is Result.Failure) return check
+        val payload = org.json.JSONObject()
+            .put("session_id", sessionId)
+            .put("cols", cols.coerceIn(20, 400))
+            .put("rows", rows.coerceIn(5, 200))
+        val request = Request.Builder()
+            .url(endpoint(settings, "/pty_resize"))
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        return execute(settings, request)
+    }
+
+    suspend fun ptyList(settings: PcControlSettings): Result {
+        val check = prepare(settings)
+        if (check is Result.Failure) return check
+        val request = Request.Builder().url(endpoint(settings, "/pty_list")).get().build()
+        return execute(settings, request, isIdempotentRead = true)
+    }
+
+    suspend fun ptyKill(settings: PcControlSettings, sessionId: String): Result {
+        val check = prepare(settings)
+        if (check is Result.Failure) return check
+        val payload = org.json.JSONObject().put("session_id", sessionId)
+        val request = Request.Builder()
+            .url(endpoint(settings, "/pty_kill"))
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        return execute(settings, request)
     }
 
     suspend fun logOf(
@@ -181,12 +280,21 @@ internal object PcControlClient {
         return execute(settings, request)
     }
 
-    suspend fun shot(settings: PcControlSettings): Result {
+    suspend fun shot(
+        settings: PcControlSettings,
+        maxEdge: Int? = null,
+        quality: Int? = null,
+        format: String? = null,
+    ): Result {
         val check = prepare(settings)
         if (check is Result.Failure) return check
+        val payload = org.json.JSONObject()
+        if (maxEdge != null) payload.put("max_edge", maxEdge.coerceIn(320, 4096))
+        if (quality != null) payload.put("quality", quality.coerceIn(40, 95))
+        if (!format.isNullOrBlank()) payload.put("format", format.trim().lowercase())
         val request = Request.Builder()
             .url(endpoint(settings, "/shot"))
-            .post("{}".toRequestBody(jsonMedia))
+            .post(payload.toString().toRequestBody(jsonMedia))
             .build()
         return execute(settings, request, timeoutOverride = 40)
     }
@@ -229,9 +337,8 @@ internal object PcControlClient {
         if (settings.normalizedBaseUrl().isEmpty()) {
             return Result.Failure(
                 "PC_NOT_CONFIGURED",
-                "还没填电脑端地址。到「设置 → 电脑端控制」填一下；" +
-                    "新电脑先点「导出部署包到手机」，把 Download/pc-agent/ 整个文件夹拷过去双击启动，" +
-                    "窗口里会打出 IP 和 token。",
+                "还没填电脑端地址。到「设置 → 电脑端控制」先下载电脑端安装程序（GattaCore-PCAgent-Setup.exe）到电脑安装并启动，" +
+                    "再填入窗口里显示的 IP 和访问令牌。",
             )
         }
         return null

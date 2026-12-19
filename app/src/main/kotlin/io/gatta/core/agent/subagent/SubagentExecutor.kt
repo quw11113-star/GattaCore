@@ -32,6 +32,8 @@ internal class SubagentExecutor(
     fun execute(
         parentRound: Int,
         toolCall: AgentModelClient.ToolCall,
+        artifactRecorder: SubagentArtifactRecorder = SubagentArtifactRecorder(),
+        questionRecorder: SubagentQuestionRecorder = SubagentQuestionRecorder(),
     ): AgentModelClient.ToolResult {
         runScope.throwIfCancelled()
         val request = when (val parsed = SubagentExecutionRequest.parse(toolCall.argumentsJson)) {
@@ -152,13 +154,24 @@ internal class SubagentExecutor(
             SubagentSessionStore.releaseRunning(runScope.conversationKey, subagentId)
             return errorResult("SUBAGENT_TOOL_ENVIRONMENT_ERROR", error.message ?: "无法创建子智能体工具环境")
         }
+        val childDelegateExecutor = AgentModelClient.ToolExecutor { call ->
+            if (call.name == SubagentAskParentTool.TOOL_NAME) {
+                SubagentAskParentTool.execute(call.argumentsJson, questionRecorder)
+            } else {
+                toolLease.executor.execute(call)
+            }
+        }
         val childToolExecutor = ProfileRestrictedSubagentToolExecutor(
             profileName = profile.name,
             isToolAllowed = profile::isToolAllowed,
             detached = runScope.detached,
-            delegate = toolLease.executor,
+            delegate = childDelegateExecutor,
             checkCancellation = childController::throwIfCancelled,
+            onResult = artifactRecorder::record,
         )
+        val childAdditionalTools = JSONArray(environment.mcpTools.toString()).apply {
+            put(SubagentAskParentTool.schema())
+        }
 
         val subagentConfig = resolvedConfig.copy(
             systemPrompt = profile.buildSystemPrompt(),
@@ -175,7 +188,7 @@ internal class SubagentExecutor(
                 runController = childController,
                 skillContext = environment.skillContext,
                 memoryContext = environment.memoryContext,
-                additionalTools = filteredTools(profile, environment.mcpTools, runScope.detached),
+                additionalTools = filteredTools(profile, childAdditionalTools, runScope.detached),
                 executionContext = environment.executionContext,
                 // 子智能体执行的是真实任务，与主对话同等对待：时间注入不应缺席。
                 inputPreprocess = PromptPreprocessChain.fromPrefs(),
@@ -188,11 +201,63 @@ internal class SubagentExecutor(
                     publishSnapshot(force = force)
                 },
             )
-            val updatedHistory = priorHistory +
+            var updatedHistory = priorHistory +
                 AgentModelClient.buildUserHistoryMessage(prompt, emptyList()) +
                 response.transcript
+            var finalReport = response.content.trim()
+            val parentQuestionBeforeHandoff = questionRecorder.latest()
+            // 子智能体常在工具调用后直接静默收尾（返回空白正文）；若尚未发起 ask_parent 请示，
+            // 补发一次禁工具的交接追问（保留原工具目录以兼容历史 tool_use 校验，但在执行层直接拦截）。
+            if (finalReport.isEmpty() && parentQuestionBeforeHandoff == null &&
+                !runScope.isCancelled && !childController.isCancelled
+            ) {
+                val finalizeOnlyExecutor = AgentModelClient.ToolExecutor {
+                    childController.throwIfCancelled()
+                    AgentModelClient.ToolResult(
+                        content = JSONObject()
+                            .put("ok", false)
+                            .put("code", "HANDOFF_FINALIZE")
+                            .put("message", "当前是最终交接阶段，禁止继续调用工具，请直接用文字总结任务结论与产出文件路径。")
+                            .toString(),
+                    )
+                }
+                val handoffResponse = runCatching {
+                    AgentModelClient.complete(
+                        config = subagentConfig,
+                        prompt = SubagentDelivery.HANDOFF_PROMPT,
+                        toolExecutor = finalizeOnlyExecutor,
+                        history = updatedHistory,
+                        runController = childController,
+                        skillContext = environment.skillContext,
+                        memoryContext = environment.memoryContext,
+                        additionalTools = filteredTools(profile, childAdditionalTools, runScope.detached),
+                        executionContext = environment.executionContext,
+                        inputPreprocess = PromptPreprocessChain.EMPTY,
+                        capabilitiesProvider = environment.capabilitiesProvider,
+                        sessionId = "${runScope.conversationKey}-$subagentId",
+                        operationId = "${toolCall.id}-$subagentId-handoff",
+                        toolFilter = { tools -> filteredTools(profile, tools, runScope.detached) },
+                        onEvent = { childEvent ->
+                            val force = tracker.onChildEvent(childEvent)
+                            publishSnapshot(force = force)
+                        },
+                    )
+                }.getOrNull()
+                if (handoffResponse != null) {
+                    updatedHistory = updatedHistory +
+                        AgentModelClient.buildUserHistoryMessage(SubagentDelivery.HANDOFF_PROMPT, emptyList()) +
+                        handoffResponse.transcript
+                    finalReport = handoffResponse.content.trim()
+                }
+            }
+            val artifacts = artifactRecorder.snapshot()
+            val parentQuestion = questionRecorder.latest()
+            if (finalReport.isEmpty()) {
+                finalReport = SubagentDelivery.fallbackReport(tracker.partialOutput(), artifacts, parentQuestion)
+            }
+            val deliverySummary = SubagentDelivery.compose(finalReport, artifacts, parentQuestion)
             SubagentSessionStore.complete(runScope.conversationKey, subagentId, updatedHistory)
-            tracker.markCompleted(response.content)
+            tracker.markCompleted(deliverySummary)
             publishSnapshot(force = true)
 
             AgentModelClient.ToolResult(
@@ -204,10 +269,20 @@ internal class SubagentExecutor(
                     .put("model", modelLabel)
                     .put("status", SubagentActivitySnapshot.STATUS_COMPLETED)
                     .put("tool_calls", tracker.toolCount())
-                    .put("summary", response.content)
+                    .put("summary", deliverySummary)
+                    .put("files", SubagentDelivery.filesJson(artifacts))
+                    .put("file_count", artifacts.size)
+                    .put("needs_parent_reply", parentQuestion != null)
+                    .apply {
+                        if (parentQuestion != null) put("parent_question", parentQuestion.toJson())
+                    }
                     .put(
                         "resume_hint",
-                        "如需在此 Subagent 已有上下文基础上继续追问或深挖，可调用 subagent(resume=\"$subagentId\", prompt=\"...\", description=\"...\")。",
+                        if (parentQuestion != null) {
+                            "此 Subagent 正在等待你答复请示：请调用 subagent(resume=\"$subagentId\", prompt=\"对请示的答复...\", description=\"$description\") 让它继续执行。"
+                        } else {
+                            "如需在此 Subagent 已有上下文基础上继续追问或深挖，可调用 subagent(resume=\"$subagentId\", prompt=\"...\", description=\"...\")。"
+                        },
                     )
                     .toString(),
                 command = latestSnapshots[toolCall.id],
@@ -223,6 +298,9 @@ internal class SubagentExecutor(
                 SubagentSessionStore.releaseRunning(runScope.conversationKey, subagentId)
                 tracker.partialOutput()
             }
+            val artifacts = artifactRecorder.snapshot()
+            val parentQuestion = questionRecorder.latest()
+            val partialDelivery = SubagentDelivery.compose(partial, artifacts, parentQuestion)
 
             val cancelled = runScope.isCancelled ||
                 childController.isCancelled ||
@@ -233,9 +311,9 @@ internal class SubagentExecutor(
                 throwable.message ?: throwable.javaClass.simpleName
             }
             if (cancelled) {
-                tracker.markCancelled(partial)
+                tracker.markCancelled(partialDelivery)
             } else {
-                tracker.markFailed(errorMessage, partial)
+                tracker.markFailed(errorMessage, partialDelivery)
             }
             publishSnapshot(force = true)
 
@@ -260,8 +338,12 @@ internal class SubagentExecutor(
                         },
                     )
                     .put("message", errorMessage)
+                    .put("files", SubagentDelivery.filesJson(artifacts))
+                    .put("file_count", artifacts.size)
+                    .put("needs_parent_reply", parentQuestion != null)
                     .apply {
-                        if (partial.isNotBlank()) put("partial_output", partial)
+                        if (parentQuestion != null) put("parent_question", parentQuestion.toJson())
+                        if (partialDelivery.isNotBlank()) put("partial_output", partialDelivery)
                         if (!cancelled) {
                             put(
                                 "resume_hint",

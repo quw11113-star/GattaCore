@@ -228,10 +228,25 @@ internal object AgentBackgroundRadar {
             if (unread.isNotEmpty()) {
                 append("以下后台子任务已完成且尚未读取，请优先调用 subagent_task_result 验收并向用户汇报：\n")
                 unread.forEach { t ->
+                    val parsed = SubagentDelivery.split(t.output)
+                    val files = parsed.files
+                    val pq = parsed.parentQuestion
                     append("- task_id=").append(t.id)
                         .append(" | type=").append(t.subagentType)
                         .append(" | status=").append(t.status)
-                        .append(" | title=").append(t.title).append('\n')
+                        .append(" | title=").append(t.title)
+                    if (pq != null) {
+                        append(" | [待回复子智能体请示] ").append(pq.question.take(160))
+                        if (pq.options.isNotEmpty()) {
+                            append(" 选项: ").append(pq.options.joinToString("/"))
+                        }
+                    }
+                    if (files.isNotEmpty()) {
+                        val preview = files.take(3).joinToString(", ") { it.path }
+                        val more = if (files.size > 3) " 等 ${files.size} 个" else ""
+                        append(" | files=").append(files.size).append(" (").append(preview).append(more).append(')')
+                    }
+                    append('\n')
                 }
             }
             if (active.isNotEmpty()) {

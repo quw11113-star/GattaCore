@@ -9,6 +9,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -28,6 +33,9 @@ import io.gatta.core.data.model.ReadingSettings
 import io.gatta.core.ui.app.AgentAppTheme
 import io.gatta.core.ui.app.PredictiveBackController
 import io.gatta.core.ui.app.installStartupSplash
+import io.gatta.core.ui.components.InstrumentMotion
+import io.gatta.core.ui.components.InstrumentSurfaceMode
+import io.gatta.core.ui.components.InstrumentSurfaceStore
 import java.util.Collections
 import java.util.IdentityHashMap
 import kotlinx.coroutines.launch
@@ -78,9 +86,21 @@ class MainActivity : ComponentActivity() {
                             io.gatta.core.ui.onboarding.InstrumentOnboardingPrefs.isCompleted(onboardingCtx),
                         )
                     }
-                    if (!onboardingDone) {
+                    AnimatedContent(
+                        targetState = onboardingDone,
+                        transitionSpec = {
+                            fadeIn(tween(420, easing = InstrumentMotion.Emphasized)) togetherWith
+                                fadeOut(tween(240, easing = InstrumentMotion.EmphasizedAccelerate))
+                        },
+                        label = "onboarding_root",
+                    ) { isDone ->
+                    if (!isDone) {
                         io.gatta.core.ui.onboarding.InstrumentPaperOnboardingScreen(
                             onFinish = { result ->
+                                InstrumentSurfaceStore.set(
+                                    applicationContext,
+                                    if (result.darkSurface) InstrumentSurfaceMode.INK else InstrumentSurfaceMode.PAPER,
+                                )
                                 io.gatta.core.ui.onboarding.InstrumentOnboardingPrefs.markCompleted(
                                     context = onboardingCtx,
                                     runtimeMode = result.runtimeMode,
@@ -199,6 +219,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onExit = {},
                         )
+                    }
                     }
                     }
                 }

@@ -3,10 +3,10 @@ package io.gatta.core.ui.components
 import io.gatta.core.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -71,8 +71,8 @@ internal fun InstrumentToolAuthorizationCard(
 ) {
     AnimatedVisibility(
         visible = pending != null,
-        enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-        exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+        enter = slideInVertically(InstrumentMotion.soft()) { it / 3 } + fadeIn(tween(220, easing = InstrumentMotion.Emphasized)),
+        exit = slideOutVertically(tween(200, easing = InstrumentMotion.EmphasizedAccelerate)) { it / 3 } + fadeOut(tween(150)),
         modifier = modifier.fillMaxWidth(),
     ) {
         val current = pending ?: return@AnimatedVisibility
@@ -90,14 +90,16 @@ internal fun InstrumentToolAuthorizationCard(
         }
         var commandExpanded by remember(current.requestId) { mutableStateOf(false) }
 
-        val shape = RoundedCornerShape(20.dp)
+        val shape = RoundedCornerShape(22.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp)
-                .clip(shape)
-                .background(palette.elevated)
-                .border(1.dp, palette.accent, shape),
+                .instrumentSurface(
+                    shape = shape,
+                    elevation = InstrumentElevation.Overlay,
+                    borderColor = palette.accent.copy(alpha = 0.65f),
+                ),
         ) {
             // 顶部 2dp 朱红警戒扫描发丝线
             InstrumentHairlineSweep(active = true)

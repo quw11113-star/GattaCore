@@ -618,7 +618,7 @@ private fun StatePill(text: String, tint: Color) {
 private fun flagTint(flag: ModuleFlag): Color = when (flag) {
     ModuleFlag.REMOVE_PENDING -> MiuixTheme.colorScheme.error
     ModuleFlag.UPDATE_PENDING, ModuleFlag.INSTALL_PENDING -> StatusWarning
-    ModuleFlag.CRITICAL -> Color(0xFFFF7700)
+    ModuleFlag.CRITICAL -> StatusWarning
     ModuleFlag.ZYGISK -> MiuixTheme.colorScheme.primary
     ModuleFlag.SKIP_MOUNT, ModuleFlag.WEB_UI, ModuleFlag.HAS_ACTION ->
         MiuixTheme.colorScheme.onSurfaceVariantSummary

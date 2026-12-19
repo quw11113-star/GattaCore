@@ -64,6 +64,9 @@ internal object AgentToolRequirements {
             "skills_inspect_github", "skills_install_from_github",
             // 电脑端控制走 HTTP，不需要手机 Root。
             "pc_ping", "pc_act", "pc_file",
+            "pc_glob", "pc_grep", "pc_read", "pc_edit", "pc_patch", "pc_exec",
+            // 主动会话交接工具：纯运行时协调，不需要 Root。
+            "handoff_session",
             // EigenFlux 走 HTTPS，不需要 Root。十个工具必须全部登记：
             // 未登记的会被 AgentToolCapabilities 判成 UNKNOWN_TOOL 并从目录里剔除，
             // 模型根本看不见——2026-11-13 实测：只登记三个，七个写入/关系工具永远不可用。

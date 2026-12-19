@@ -20,7 +20,7 @@ internal object AgentLoopSafety {
     const val MAX_PARALLEL_READS = 8
 
     /** 电脑端只读 action：可与其它只读调用并行；写操作/命令执行必须串行。 */
-    private val PC_ACT_READ_ONLY_ACTIONS = setOf("ls", "read_text", "grep", "which", "bg_status", "log")
+    private val PC_ACT_READ_ONLY_ACTIONS = setOf("ls", "glob", "read_text", "read_many", "grep", "outline", "which", "bg_status", "log", "pty_list", "pty_read")
 
     /**
      * 纯无副作用只读工具白名单：同一轮模型并发发起多个此类调用时，可安全并行执行（上限 MAX_PARALLEL_READS），
@@ -50,6 +50,25 @@ internal object AgentLoopSafety {
         AgentToolResultPages.NAME,
         "conversation_history",
         "pc_ping",
+        "pc_glob",
+        "pc_grep",
+        "pc_read",
+        "read_image",
+        "subagent_tasks",
+        "subagent_task_result",
+        "privilege_status",
+        "escalation_status",
+        "onion_status",
+        "onion_fetch",
+        "get_device_state",
+        "get_device_environment",
+        "list_alarms",
+        "list_active_timers",
+        "list_calendars",
+        "read_calendar_event",
+        "read_note",
+        "skills_list_curated",
+        "skills_inspect_github",
     )
 
     fun isParallelSafeRead(name: String): Boolean = name in PARALLEL_SAFE_READ_TOOLS
@@ -75,8 +94,22 @@ internal object AgentLoopSafety {
             "pc_act" -> {
                 val args = runCatching { JSONObject(toolCall.argumentsJson.ifBlank { "{}" }) }.getOrNull()
                 val action = args?.optString("action", "")?.trim()?.lowercase().orEmpty()
-                if (action in PC_ACT_READ_ONLY_ACTIONS) "pc-read:${toolCall.id}" else "pc-write"
+                if (action == "git") {
+                    val inner = args?.optJSONObject("args") ?: args
+                    val gitAction = inner?.optString("git_action")?.ifBlank { inner.optString("sub_action") }
+                        ?.trim()?.lowercase().orEmpty().ifEmpty { "status" }
+                    if (gitAction in setOf("status", "diff", "log", "checkpoint_diff")) {
+                        "pc-read:${toolCall.id}"
+                    } else {
+                        "pc-write"
+                    }
+                } else if (action in PC_ACT_READ_ONLY_ACTIONS) {
+                    "pc-read:${toolCall.id}"
+                } else {
+                    "pc-write"
+                }
             }
+            "pc_edit", "pc_patch", "pc_exec" -> "pc-write"
             "pc_file" -> {
                 val args = runCatching { JSONObject(toolCall.argumentsJson.ifBlank { "{}" }) }.getOrNull()
                 val op = args?.optString("op", "")?.trim()?.lowercase().orEmpty()
@@ -102,6 +135,16 @@ internal object AgentLoopSafety {
                     .getOrNull() ?: return null
                 val action = args.optString("action").lowercase()
                 if (action in setOf("start", "list", "read", "stop")) "terminal-job:${toolCall.id}" else null
+            }
+            "task_plan" -> {
+                val args = runCatching { JSONObject(toolCall.argumentsJson.ifBlank { "{}" }) }.getOrNull()
+                val action = args?.optString("action", "")?.trim()?.lowercase().orEmpty()
+                if (action == "get") "read:${toolCall.id}" else null
+            }
+            "gdrive_rclone" -> {
+                val args = runCatching { JSONObject(toolCall.argumentsJson.ifBlank { "{}" }) }.getOrNull()
+                val action = args?.optString("action", "")?.trim()?.lowercase().orEmpty()
+                if (action in setOf("list", "listremotes", "about", "check")) "read:${toolCall.id}" else null
             }
             else -> null
         }

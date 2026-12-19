@@ -992,6 +992,9 @@
   <string name="linux_onion_tools">洋蔥中轉</string>
   <string name="linux_onion_tools_summary">經多跳中繼建立本地出口通道，適合在受限網路裡用命令列取內容</string>
   <string name="linux_onion_tools_ready">中轉已就緒，終端裡直接呼叫即可</string>
+  <string name="linux_rclone_tools">Google 雲端硬碟 / rclone</string>
+  <string name="linux_rclone_tools_summary">安裝 rclone 及命令列封裝，用於掛載與讀寫 Google Drive 等遠端網碟</string>
+  <string name="linux_rclone_tools_ready">rclone 已就緒，可透過 gdrive_rclone 工具或終端使用</string>
   <string name="settings_tool_routing_title">工具目錄模式</string>
   <string name="settings_tool_routing_summary">關閉時所有工具一次可見，請求前綴穩定、便於快取；打開後先給分組、按任務解鎖，適合小模型</string>
   <string name="linux_profile_dependency_missing">請先安裝 %1$s</string>

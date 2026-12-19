@@ -4,6 +4,14 @@ import io.gatta.core.AppStrings
 import androidx.annotation.StringRes
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,11 +34,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.SupervisorAccount
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,6 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -67,18 +82,21 @@ import io.gatta.core.ui.app.ChatBackgroundLayer
 import io.gatta.core.ui.app.CommunityCatalogViewModel
 import io.gatta.core.ui.app.LocalAppearanceSettings
 import io.gatta.core.ui.app.LocalBackgroundAnalysis
+import io.gatta.core.ui.app.LocalBlurEnabled
 import io.gatta.core.ui.app.MessageMutationTarget
 import io.gatta.core.ui.app.buildToolsState
 import io.gatta.core.ui.app.rememberExecutionNotificationRequest
 import io.gatta.core.ui.components.ChatDrawerNav
 import io.gatta.core.ui.components.ChatHomeDrawer
 import io.gatta.core.ui.components.InstrumentChatTopBar
+import io.gatta.core.ui.components.InstrumentMotion
 import io.gatta.core.ui.components.InstrumentNavTab
 import io.gatta.core.ui.components.InstrumentSectionBottomBar
 import io.gatta.core.ui.components.InstrumentSurfaceMode
 import io.gatta.core.ui.components.InstrumentSurfaceStore
 import io.gatta.core.ui.components.InstrumentThemeHost
 import io.gatta.core.ui.components.LocalInstrumentPalette
+import io.gatta.core.ui.components.LocalWallpaperBackdrop
 import io.gatta.core.ui.components.MiuixDialogActions
 import io.gatta.core.ui.model.AgentMemoryAction
 import io.gatta.core.ui.model.AgentSkillsAction
@@ -134,6 +152,9 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.layout.DialogDefaults
 import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -223,48 +244,67 @@ internal fun NextSkeletonApp(
         }
     }
 
-    val selected = when (currentRoute) {
-        AppRoute.Home -> SkeletonSection.CHAT
-        AppRoute.Terminal, is AppRoute.Browser, AppRoute.Workspace,
-        AppRoute.LinuxEnvironment, AppRoute.SharedFolders, is AppRoute.LinuxFiles -> SkeletonSection.WORK
-        AppRoute.Tools, AppRoute.WebToolsSettings, AppRoute.Skills, AppRoute.Subagents,
-        AppRoute.SubagentTaskCenter, is AppRoute.SubagentTaskDetail, AppRoute.McpServers,
-        is AppRoute.McpServerDetail, AppRoute.Extensions, AppRoute.CapabilityHub,
-        AppRoute.SystemEnhance, AppRoute.Permissions -> SkeletonSection.ABILITY
-        AppRoute.Characters, is AppRoute.CharacterDetail, is AppRoute.CharacterEditor,
-        AppRoute.PromptPreset, AppRoute.CharacterPersona, is AppRoute.CharacterMemory, AppRoute.Memory -> SkeletonSection.MEMORY
-        AppRoute.Settings, AppRoute.AppearanceSettings, AppRoute.ReadingSettings, AppRoute.MainConversationFlowSettings,
-        AppRoute.BackgroundImageSettings, AppRoute.ImageGenerationSettings,
-        AppRoute.SpeechSettings, AppRoute.SpeechRecognition,
-        AppRoute.SpeechSynthesis, AppRoute.SpeechOss, AppRoute.ModelProviders,
-        is AppRoute.ModelProviderDetail, is AppRoute.ModelProviderNew, AppRoute.EigenFlux, is AppRoute.EigenFluxMessages,
-        AppRoute.PcControlSettings, AppRoute.FrameworkManager, AppRoute.PrivilegeHub, AppRoute.DataBackup,
-        AppRoute.HookScripts, AppRoute.CommunityCatalog,
-        is AppRoute.CommunityCatalogProvider -> SkeletonSection.ME
-        else -> SkeletonSection.CHAT
-    }
+    val selected = sectionFor(currentRoute)
+
+    var lastDepth by remember { mutableIntStateOf(backStack.size) }
+    val isPop = backStack.size < lastDepth
+    SideEffect { lastDepth = backStack.size }
 
     BackHandler(enabled = backStack.size > 1) {
         navigator.pop()
     }
 
     val surfaceMode = InstrumentSurfaceStore.mode
+    val blurEnabled = LocalBlurEnabled.current
     val bgSettings = LocalAppearanceSettings.current.backgroundImage
     val hasBackgroundImage = bgSettings.enabled && LocalBackgroundAnalysis.current != null
+    val wallpaperBackdrop = if (surfaceMode == InstrumentSurfaceMode.VEIL && blurEnabled && isRuntimeShaderSupported()) {
+        rememberLayerBackdrop {
+            drawRect(Color(0xFF0A0C12))
+            drawContent()
+        }
+    } else {
+        null
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 壁纸层位于最底：VEIL 模式全局透出轻纱壁纸；无壁纸时以极克制星云底色兜底。
+        // 仅捕获壁纸层作为毛玻璃 backdrop，绝不包含任何使用 textureBlur 的子树。
         if (surfaceMode == InstrumentSurfaceMode.VEIL) {
-            ChatBackgroundLayer()
-            if (!hasBackgroundImage) ChatAtelierBackdrop()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (wallpaperBackdrop != null) Modifier.layerBackdrop(wallpaperBackdrop) else Modifier),
+            ) {
+                ChatBackgroundLayer()
+                if (!hasBackgroundImage) ChatAtelierBackdrop()
+            }
         }
 
         // 全局 InstrumentThemeHost 统一包裹全部 5 大分区、底栏与侧滑抽屉，彻底解决表皮割裂。
+        CompositionLocalProvider(LocalWallpaperBackdrop provides wallpaperBackdrop) {
         InstrumentThemeHost(mode = surfaceMode) {
             val palette = LocalInstrumentPalette.current
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (selected == SkeletonSection.CHAT) {
+                    AnimatedContent(
+                        targetState = currentRoute,
+                        contentKey = { it },
+                        transitionSpec = {
+                            val dir = if (isPop) -1 else 1
+                            (fadeIn(tween(240, easing = InstrumentMotion.EmphasizedDecelerate)) +
+                                slideInHorizontally(tween(260, easing = InstrumentMotion.Emphasized)) {
+                                    (it * 0.05f * dir).toInt()
+                                }) togetherWith
+                                (fadeOut(tween(180, easing = InstrumentMotion.EmphasizedAccelerate)) +
+                                    slideOutHorizontally(tween(240, easing = InstrumentMotion.Emphasized)) {
+                                        (-it * 0.04f * dir).toInt()
+                                    }) using SizeTransform(clip = false)
+                        },
+                        label = "route",
+                    ) { targetRoute ->
+                    val targetSection = sectionFor(targetRoute)
+                    if (targetSection == SkeletonSection.CHAT) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             val topBarFallbackTitle = conversationPaneState.conversations
                                 .firstOrNull { it.id == conversationPaneState.selectedConversationId }
@@ -278,39 +318,18 @@ internal fun NextSkeletonApp(
                                 surfaceMode = surfaceMode,
                                 onCycleSurfaceMode = {
                                     InstrumentSurfaceStore.cycle(context)
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(
-                                            R.string.chat_topbar_surface_switched,
-                                            InstrumentSurfaceStore.displayName(context, InstrumentSurfaceStore.mode),
-                                        ),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
                                 },
                                 onOpenConversationPane = { showHomeDrawer = true },
                                 actions = {
                                     IconButton(
                                         onClick = { navigator.push(AppRoute.SubagentTaskCenter) },
-                                        modifier = Modifier.size(40.dp),
+                                        modifier = Modifier.size(34.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.SupervisorAccount,
                                             contentDescription = stringResource(R.string.chat_topbar_action_subagent_tasks),
-                                            modifier = Modifier.size(18.dp),
+                                            modifier = Modifier.size(17.dp),
                                             tint = palette.textPrimary,
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            agentState.setPenetrationMode(!agentState.homeState.penetrationMode)
-                                        },
-                                        modifier = Modifier.size(40.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AdminPanelSettings,
-                                            contentDescription = stringResource(R.string.chat_topbar_action_penetration_mode),
-                                            modifier = Modifier.size(18.dp),
-                                            tint = if (agentState.homeState.penetrationMode) palette.accent else palette.textPrimary,
                                         )
                                     }
                                 },
@@ -345,7 +364,7 @@ internal fun NextSkeletonApp(
                             }
                         }
                     } else {
-                        when (val route = currentRoute) {
+                        when (val route = targetRoute) {
                             is AppRoute.Browser -> {
                                 LaunchedEffect(route) {
                                     context.startActivity(AgentBrowserActivity.createIntent(context, route.sessionKey))
@@ -550,11 +569,11 @@ internal fun NextSkeletonApp(
                                 onBack = { navigator.pop() },
                             )
                             is AppRoute.ModelProviderDetail -> ModelProviderDetailScreen(
-                                providerId = currentRoute.providerId,
+                                providerId = route.providerId,
                                 onBack = { navigator.pop() },
                             )
                             is AppRoute.ModelProviderNew -> ModelProviderDetailScreen(
-                                newType = currentRoute.providerType,
+                                newType = route.providerType,
                                 onBack = { navigator.pop() },
                             )
                             AppRoute.FrameworkManager -> FrameworkManagerScreen(onBack = { navigator.pop() })
@@ -579,7 +598,7 @@ internal fun NextSkeletonApp(
                                 onBack = { navigator.pop() },
                             )
                             is AppRoute.CommunityCatalogProvider -> CommunityCatalogProviderScreen(
-                                catalogId = currentRoute.catalogId,
+                                catalogId = route.catalogId,
                                 store = communityCatalogStore,
                                 onImported = { navigator.replace(AppRoute.ModelProviderDetail(it)) },
                                 onBack = { navigator.pop() },
@@ -633,10 +652,10 @@ internal fun NextSkeletonApp(
                             )
                             is AppRoute.EigenFluxMessages -> io.gatta.core.ui.screens.eigenflux.EigenFluxMessagesScreen(
                                 onBack = { navigator.pop() },
-                                initialReplyItemId = currentRoute.replyItemId,
-                                initialReplyAgentId = currentRoute.replyAgentId,
-                                initialReplyName = currentRoute.replyName,
-                                initialReplyShortId = currentRoute.replyShortId,
+                                initialReplyItemId = route.replyItemId,
+                                initialReplyAgentId = route.replyAgentId,
+                                initialReplyName = route.replyName,
+                                initialReplyShortId = route.replyShortId,
                             )
                             AppRoute.Settings -> {
                                 var showKnowledge by remember { mutableStateOf(false) }
@@ -689,13 +708,13 @@ internal fun NextSkeletonApp(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Icon(
-                                        painter = painterResource(selected.iconRes),
+                                        painter = painterResource(targetSection.iconRes),
                                         contentDescription = null,
                                         tint = palette.textMuted,
                                         modifier = Modifier.size(44.dp),
                                     )
                                     Text(
-                                        text = stringResource(selected.placeholderRes),
+                                        text = stringResource(targetSection.placeholderRes),
                                         style = MiuixTheme.textStyles.body2,
                                         color = palette.textSecondary,
                                         textAlign = TextAlign.Center,
@@ -703,6 +722,7 @@ internal fun NextSkeletonApp(
                                 }
                             }
                         }
+                    }
                     }
                 }
 
@@ -714,7 +734,6 @@ internal fun NextSkeletonApp(
                 selectedConversationId = conversationPaneState.selectedConversationId,
                 modelName = agentState.modelPickerState.selectedModel?.displayName
                     ?: stringResource(R.string.skeleton_no_model),
-                penetrationMode = agentState.homeState.penetrationMode,
                 currentNav = when (selected) {
                     SkeletonSection.CHAT -> ChatDrawerNav.CHAT
                     SkeletonSection.WORK -> ChatDrawerNav.WORK
@@ -756,6 +775,7 @@ internal fun NextSkeletonApp(
                     navigator.push(AppRoute.Settings)
                 },
             )
+        }
         }
     }
 
@@ -830,14 +850,24 @@ internal fun NextSkeletonApp(
                                     .clickable { renameTarget = conversation.id },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text("✎", color = colors.onSurfaceVariantSummary, fontSize = 15.sp)
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = stringResource(R.string.action_rename),
+                                    modifier = Modifier.size(16.dp),
+                                    tint = colors.onSurfaceVariantSummary,
+                                )
                             }
                             Box(
                                 modifier = Modifier.size(34.dp).clip(CircleShape)
                                     .clickable { deleteTarget = conversation.id },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text("✕", color = Color(0xFFFF6B6B), fontSize = 15.sp)
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_delete),
+                                    modifier = Modifier.size(16.dp),
+                                    tint = colors.error,
+                                )
                             }
                         }
                     }
@@ -941,18 +971,49 @@ private fun ChatAtelierBackdrop() {
     else Color(0xFFB6ABE8).copy(alpha = 0.20f)
     val secondaryGlow = if (dark) Color(0xFF28334E).copy(alpha = 0.18f)
     else Color(0xFFA8BCE8).copy(alpha = 0.16f)
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0C12))) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.radialGradient(colors = listOf(primaryGlow, Color.Transparent), radius = 780f)),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.radialGradient(colors = listOf(secondaryGlow, Color.Transparent), radius = 640f)),
-        )
-    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0C12))
+            .drawBehind {
+                val maxDim = maxOf(size.width, size.height)
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(primaryGlow, Color.Transparent),
+                        center = Offset(size.width * 0.15f, size.height * 0.10f),
+                        radius = maxDim * 0.9f,
+                    ),
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(secondaryGlow, Color.Transparent),
+                        center = Offset(size.width * 0.90f, size.height * 0.85f),
+                        radius = maxDim * 0.7f,
+                    ),
+                )
+            },
+    )
+}
+
+private fun sectionFor(route: Any?): SkeletonSection = when (route) {
+    AppRoute.Home -> SkeletonSection.CHAT
+    AppRoute.Terminal, is AppRoute.Browser, AppRoute.Workspace,
+    AppRoute.LinuxEnvironment, AppRoute.SharedFolders, is AppRoute.LinuxFiles -> SkeletonSection.WORK
+    AppRoute.Tools, AppRoute.WebToolsSettings, AppRoute.Skills, AppRoute.Subagents,
+    AppRoute.SubagentTaskCenter, is AppRoute.SubagentTaskDetail, AppRoute.McpServers,
+    is AppRoute.McpServerDetail, AppRoute.Extensions, AppRoute.CapabilityHub,
+    AppRoute.SystemEnhance, AppRoute.Permissions -> SkeletonSection.ABILITY
+    AppRoute.Characters, is AppRoute.CharacterDetail, is AppRoute.CharacterEditor,
+    AppRoute.PromptPreset, AppRoute.CharacterPersona, is AppRoute.CharacterMemory, AppRoute.Memory -> SkeletonSection.MEMORY
+    AppRoute.Settings, AppRoute.AppearanceSettings, AppRoute.ReadingSettings, AppRoute.MainConversationFlowSettings,
+    AppRoute.BackgroundImageSettings, AppRoute.ImageGenerationSettings,
+    AppRoute.SpeechSettings, AppRoute.SpeechRecognition,
+    AppRoute.SpeechSynthesis, AppRoute.SpeechOss, AppRoute.ModelProviders,
+    is AppRoute.ModelProviderDetail, is AppRoute.ModelProviderNew, AppRoute.EigenFlux, is AppRoute.EigenFluxMessages,
+    AppRoute.PcControlSettings, AppRoute.FrameworkManager, AppRoute.PrivilegeHub, AppRoute.DataBackup,
+    AppRoute.HookScripts, AppRoute.CommunityCatalog,
+    is AppRoute.CommunityCatalogProvider -> SkeletonSection.ME
+    else -> SkeletonSection.CHAT
 }
 
 internal enum class SkeletonSection(

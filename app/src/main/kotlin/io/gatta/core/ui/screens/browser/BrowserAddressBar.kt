@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import io.gatta.core.ui.components.InstrumentMotion
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -192,7 +193,7 @@ private fun BrowserRefreshButton(
     val description = stringResource(if (loading) R.string.browser_stop_loading else R.string.browser_refresh)
     val tint by animateColorAsState(
         targetValue = if (enabled) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.disabledOnSecondaryVariant,
-        animationSpec = tween(180),
+        animationSpec = tween(180, easing = InstrumentMotion.Emphasized),
         label = "browser_refresh_tint",
     )
     IconButton(
@@ -203,7 +204,7 @@ private fun BrowserRefreshButton(
         // 只交叉淡化图标，点击区域和地址框宽度不参与加载状态切换。
         Crossfade(
             targetState = loading,
-            animationSpec = tween(180),
+            animationSpec = tween(180, easing = InstrumentMotion.Emphasized),
             modifier = Modifier.size(20.dp),
             label = "browser_refresh_icon",
         ) { isLoading ->

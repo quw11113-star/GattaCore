@@ -22,6 +22,28 @@ internal class AgentTraceFormatter {
             "pc_ping" -> "检查电脑端连接"
             "pc_act" -> summarizePcActArguments(toolCall.argumentsJson)
             "pc_file" -> summarizePcFileArguments(toolCall.argumentsJson)
+            "pc_glob" -> summarizePcActArguments(JSONObject().put("action", "glob").put("args", runCatching { JSONObject(toolCall.argumentsJson) }.getOrDefault(JSONObject())).toString())
+            "pc_grep" -> summarizePcActArguments(JSONObject().put("action", "grep").put("args", runCatching { JSONObject(toolCall.argumentsJson) }.getOrDefault(JSONObject())).toString())
+            "pc_read" -> {
+                val parsed = runCatching { JSONObject(toolCall.argumentsJson) }.getOrDefault(JSONObject())
+                val act = when {
+                    parsed.optBoolean("outline", false) -> "outline"
+                    parsed.optJSONArray("items") != null -> "read_many"
+                    else -> "read_text"
+                }
+                summarizePcActArguments(JSONObject().put("action", act).put("args", parsed).toString())
+            }
+            "pc_edit" -> summarizePcActArguments(JSONObject().put("action", "edit_text").put("args", runCatching { JSONObject(toolCall.argumentsJson) }.getOrDefault(JSONObject())).toString())
+            "pc_patch" -> summarizePcActArguments(JSONObject().put("action", "apply_patch").put("args", runCatching { JSONObject(toolCall.argumentsJson) }.getOrDefault(JSONObject())).toString())
+            "pc_exec" -> {
+                val parsed = runCatching { JSONObject(toolCall.argumentsJson) }.getOrDefault(JSONObject())
+                val act = when {
+                    parsed.optBoolean("background", false) -> "exec_bg"
+                    parsed.optBoolean("verify", false) -> "verify"
+                    else -> "exec"
+                }
+                summarizePcActArguments(JSONObject().put("action", act).put("args", parsed).toString())
+            }
             "run_command" -> "执行命令 · Android"
             "write_file" -> summarizeTextLength("写入文件", toolCall.argumentsJson, "content")
             "read_file" -> "读取文件"
@@ -300,8 +322,71 @@ internal class AgentTraceFormatter {
             }
             "ls" -> pathTail(inner.optString("path"))
                 ?.let { "路径 · $it" }
+            "glob" -> {
+                val pattern = inner.optString("pattern").trim()
+                val path = pathTail(inner.optString("path"))
+                when {
+                    pattern.isNotEmpty() && path != null -> "$pattern · $path"
+                    pattern.isNotEmpty() -> pattern
+                    path != null -> "路径 · $path"
+                    else -> null
+                }
+            }
             "read_text" -> pathTail(inner.optString("path"))
                 ?.let { "路径 · $it" }
+            "read_many" -> {
+                val count = inner.optJSONArray("items")?.length() ?: 0
+                if (count > 0) "$count 个文件" else null
+            }
+            "grep" -> {
+                val pattern = inner.optString("pattern").trim()
+                val mode = inner.optString("mode").trim()
+                val parts = buildList {
+                    if (pattern.isNotEmpty()) add("「${pattern.take(MAX_QUERY_SUMMARY_CHARS)}」")
+                    if (mode.isNotEmpty() && mode != "content") add(mode)
+                    pathTail(inner.optString("path"))?.let { add(it) }
+                }
+                if (parts.isEmpty()) null else parts.joinToString(" · ")
+            }
+            "edit_text" -> pathTail(inner.optString("path"))
+                ?.let { path ->
+                    val editsCount = inner.optJSONArray("edits")?.length() ?: 0
+                    if (editsCount > 0) "路径 · $path · $editsCount 处编辑" else "路径 · $path"
+                }
+            "apply_patch" -> {
+                val patch = inner.optString("patch").ifBlank { inner.optString("patch_text") }
+                val root = pathTail(inner.optString("root").ifBlank { inner.optString("path") })
+                buildString {
+                    if (root != null) append("目录 · ").append(root).append(" · ")
+                    append(patch.length).append(" 字符")
+                }
+            }
+            "git" -> {
+                val gitAction = inner.optString("git_action").ifBlank { inner.optString("sub_action") }
+                    .trim().ifEmpty { "status" }
+                val ckpt = inner.optString("checkpoint").trim()
+                val path = pathTail(inner.optString("path").ifBlank { inner.optString("cwd") })
+                buildList {
+                    add(gitAction)
+                    if (ckpt.isNotEmpty()) add(ckpt.take(8))
+                    if (path != null) add(path)
+                }.joinToString(" · ")
+            }
+            "pty_start" -> {
+                val cmd = inner.optString("cmd").trim()
+                if (cmd.isEmpty()) "交互 shell" else "命令 · ${cmd.length} 字符"
+            }
+            "pty_write" -> {
+                val sid = inner.optString("session_id").trim().take(12)
+                val dataLen = inner.optString("data").length
+                val ctrlC = inner.optBoolean("ctrl_c", false)
+                buildList {
+                    if (sid.isNotEmpty()) add(sid)
+                    if (ctrlC) add("Ctrl+C")
+                    if (dataLen > 0) add("$dataLen 字符")
+                }.joinToString(" · ").ifBlank { null }
+            }
+            "pty_read", "pty_kill" -> inner.optString("session_id").trim().take(16).ifBlank { null }
             "write_text" -> pathTail(inner.optString("path"))
                 ?.let { path ->
                     val chars = decodedBase64Length(inner.optString("text_b64"))
@@ -904,15 +989,26 @@ internal class AgentTraceFormatter {
         val PC_ACT_LABELS = mapOf(
             "exec" to "执行命令",
             "ls" to "列目录",
+            "glob" to "查找文件",
             "read_text" to "读文本",
+            "read_many" to "批量读文本",
             "write_text" to "写文本",
             "edit_text" to "改文本",
             "apply_patch" to "打补丁",
             "grep" to "搜索文件",
+            "outline" to "文件符号大纲",
+            "verify" to "验证构建",
+            "git" to "Git 操作",
             "run_python" to "运行脚本",
             "which" to "查命令位置",
             "bg_status" to "查后台任务",
             "bg_wait" to "等后台任务",
+            "pty_start" to "启动伪终端",
+            "pty_write" to "写入伪终端",
+            "pty_read" to "读伪终端",
+            "pty_resize" to "调整伪终端",
+            "pty_list" to "列伪终端",
+            "pty_kill" to "关闭伪终端",
             "log" to "读日志",
             "kill" to "结束进程",
             "shot" to "截屏",

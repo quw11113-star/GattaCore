@@ -7,6 +7,7 @@ import io.gatta.core.R
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -61,8 +62,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -136,11 +141,17 @@ internal object InstrumentSurfaceStore {
 
 internal object InstrumentType {
     val sectionHeader = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontSize = 10.sp,
+        fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.3.sp,
-        fontFeatureSettings = "tnum",
+        letterSpacing = 0.3.sp,
+    )
+    val label = TextStyle(
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.1.sp,
+    )
+    val caption = TextStyle(
+        fontSize = 11.sp,
     )
     val monoBadge = TextStyle(
         fontFamily = FontFamily.Monospace,
@@ -269,41 +280,52 @@ internal fun InstrumentSubpageTopBar(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    elevated: Boolean = true,
     rightAction: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val palette = LocalInstrumentPalette.current
+    val backInteraction = remember { MutableInteractionSource() }
+    val dividerAlpha by animateFloatAsState(
+        targetValue = if (elevated) 1f else 0f,
+        animationSpec = tween(180, easing = InstrumentMotion.Emphasized),
+        label = "subpage_topbar_divider",
+    )
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(palette.headerBg)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .padding(top = 2.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
+                .height(44.dp)
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onBack)
-                    .padding(horizontal = 8.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            Box(
+                modifier = Modifier.widthIn(min = 42.dp),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = stringResource(R.string.action_back),
-                    modifier = Modifier.size(17.dp),
-                    tint = palette.textPrimary,
-                )
-                Text(
-                    text = stringResource(R.string.action_back),
-                    style = InstrumentType.monoBody,
-                    color = palette.textPrimary,
-                )
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .pressScale(backInteraction)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = backInteraction,
+                            indication = null,
+                            onClick = onBack,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.action_back),
+                        modifier = Modifier.size(19.dp),
+                        tint = palette.textPrimary,
+                    )
+                }
             }
 
             Column(
@@ -313,8 +335,8 @@ internal fun InstrumentSubpageTopBar(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = title.uppercase(),
-                    style = InstrumentType.sectionHeader.copy(fontSize = 11.5.sp),
+                    text = title,
+                    style = TextStyle(fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
                     color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -322,7 +344,7 @@ internal fun InstrumentSubpageTopBar(
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        style = InstrumentType.monoCaption,
+                        style = InstrumentType.caption.copy(fontSize = 10.5.sp, lineHeight = 13.sp),
                         color = palette.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -331,7 +353,7 @@ internal fun InstrumentSubpageTopBar(
             }
 
             Row(
-                modifier = Modifier.widthIn(min = 68.dp),
+                modifier = Modifier.widthIn(min = 42.dp),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -344,6 +366,7 @@ internal fun InstrumentSubpageTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(0.5.dp)
+                .graphicsLayer { alpha = dividerAlpha }
                 .background(palette.lineSubtle),
         )
     }
@@ -369,7 +392,7 @@ internal fun InstrumentSectionHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = title.uppercase(),
+            text = title,
             style = InstrumentType.sectionHeader,
             color = palette.textMuted,
             maxLines = 1,
@@ -397,7 +420,7 @@ internal fun InstrumentSectionHeader(
 internal fun InstrumentCard(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = 18.dp,
     contentPadding: Dp = 14.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -406,12 +429,10 @@ internal fun InstrumentCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(palette.surface)
-            .border(
-                width = if (highlighted) 1.dp else 0.75.dp,
-                color = if (highlighted) palette.accent else palette.lineSubtle,
+            .instrumentSurface(
                 shape = shape,
+                elevation = InstrumentElevation.Raised,
+                borderColor = if (highlighted) palette.accent.copy(alpha = 0.55f) else null,
             )
             .padding(contentPadding),
         content = content,
@@ -421,17 +442,17 @@ internal fun InstrumentCard(
 @Composable
 internal fun InstrumentGroupedList(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = 18.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val palette = LocalInstrumentPalette.current
     val shape = RoundedCornerShape(cornerRadius)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(palette.surface)
-            .border(0.75.dp, palette.lineSubtle, shape),
+            .instrumentSurface(
+                shape = shape,
+                elevation = InstrumentElevation.Raised,
+            ),
         content = content,
     )
 }
@@ -491,7 +512,7 @@ internal fun InstrumentSettingRow(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    style = InstrumentType.monoCaption,
+                    style = InstrumentType.caption,
                     color = palette.textMuted,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -508,7 +529,7 @@ internal fun InstrumentSettingRow(
                 if (!trailingText.isNullOrBlank()) {
                     Text(
                         text = trailingText,
-                        style = InstrumentType.monoCaption,
+                        style = InstrumentType.caption,
                         color = palette.textSecondary,
                         maxLines = 1,
                     )
@@ -540,22 +561,22 @@ internal fun InstrumentToggleSwitch(
     val haptic = LocalHapticFeedback.current
     val trackColor by animateColorAsState(
         targetValue = if (checked) palette.accentSoft else palette.code,
-        animationSpec = tween(180),
+        animationSpec = tween(180, easing = InstrumentMotion.Emphasized),
         label = "switch_track",
     )
     val borderColor by animateColorAsState(
         targetValue = if (checked) palette.accent else palette.lineStrong,
-        animationSpec = tween(180),
+        animationSpec = tween(180, easing = InstrumentMotion.Emphasized),
         label = "switch_border",
     )
     val knobColor by animateColorAsState(
         targetValue = if (checked) palette.accent else palette.textSecondary,
-        animationSpec = tween(180),
+        animationSpec = tween(180, easing = InstrumentMotion.Emphasized),
         label = "switch_knob",
     )
     val knobOffset by animateDpAsState(
         targetValue = if (checked) 17.dp else 0.dp,
-        animationSpec = tween(200),
+        animationSpec = InstrumentMotion.soft(),
         label = "switch_offset",
     )
 
@@ -633,16 +654,17 @@ internal fun InstrumentMetricTile(
     val palette = LocalInstrumentPalette.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.surface)
-            .border(0.75.dp, palette.lineSubtle, RoundedCornerShape(14.dp))
+            .instrumentSurface(
+                shape = RoundedCornerShape(16.dp),
+                elevation = InstrumentElevation.Raised,
+            )
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            text = label.uppercase(),
-            style = InstrumentType.sectionHeader.copy(fontSize = 9.5.sp),
+            text = label,
+            style = InstrumentType.sectionHeader.copy(fontSize = 11.sp),
             color = palette.textMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -657,7 +679,7 @@ internal fun InstrumentMetricTile(
         if (!caption.isNullOrBlank()) {
             Text(
                 text = caption,
-                style = InstrumentType.monoCaption,
+                style = InstrumentType.caption,
                 color = palette.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -688,7 +710,7 @@ internal fun InstrumentSegmentedTabs(
             val active = index == selectedIndex
             val bg by animateColorAsState(
                 targetValue = if (active) palette.elevated else Color.Transparent,
-                animationSpec = tween(160),
+                animationSpec = InstrumentMotion.soft(),
                 label = "seg_tab_bg",
             )
             Box(
@@ -704,8 +726,8 @@ internal fun InstrumentSegmentedTabs(
             ) {
                 Text(
                     text = title,
-                    style = InstrumentType.monoBody.copy(
-                        fontSize = 11.sp,
+                    style = InstrumentType.label.copy(
+                        fontSize = 11.5.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                     ),
                     color = if (active) palette.textPrimary else palette.textSecondary,
@@ -748,7 +770,7 @@ internal fun InstrumentTextFieldBox(
             if (value.isEmpty()) {
                 Text(
                     text = placeholder,
-                    style = InstrumentType.monoBody,
+                    style = InstrumentType.label.copy(fontSize = 13.sp, fontWeight = FontWeight.Normal),
                     color = palette.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -758,7 +780,11 @@ internal fun InstrumentTextFieldBox(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = singleLine,
-                textStyle = InstrumentType.monoBody.copy(color = palette.textPrimary),
+                textStyle = InstrumentType.label.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = palette.textPrimary,
+                ),
                 cursorBrush = SolidColor(palette.accent),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -784,17 +810,31 @@ internal fun InstrumentPrimaryButton(
     enabled: Boolean = true,
 ) {
     val palette = LocalInstrumentPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val fill = if (enabled) {
+        Brush.verticalGradient(
+            listOf(lerp(palette.accent, Color.White, 0.14f), palette.accent),
+        )
+    } else {
+        SolidColor(palette.surface)
+    }
     Box(
         modifier = modifier
+            .pressScale(interactionSource)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (enabled) palette.accent else palette.surface)
-            .clickable(enabled = enabled, onClick = onClick)
+            .background(fill)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            style = InstrumentType.monoBody.copy(fontWeight = FontWeight.SemiBold),
+            style = InstrumentType.label.copy(fontWeight = FontWeight.SemiBold),
             color = if (enabled) Color.White else palette.textMuted,
         )
     }
@@ -808,18 +848,25 @@ internal fun InstrumentSecondaryButton(
     accentText: Boolean = false,
 ) {
     val palette = LocalInstrumentPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(palette.code)
-            .border(0.75.dp, palette.lineStrong, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .pressScale(interactionSource)
+            .instrumentSurface(
+                shape = RoundedCornerShape(12.dp),
+                elevation = InstrumentElevation.Raised,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            style = InstrumentType.monoBody.copy(fontWeight = FontWeight.Medium),
+            style = InstrumentType.label.copy(fontWeight = FontWeight.Medium),
             color = if (accentText) palette.accent else palette.textPrimary,
         )
     }

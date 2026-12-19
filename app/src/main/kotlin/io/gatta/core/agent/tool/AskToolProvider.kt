@@ -4,6 +4,7 @@ import io.gatta.core.agent.ask.AskOption
 import io.gatta.core.agent.ask.AskQuestion
 import io.gatta.core.agent.ask.AskUserQuestionHub
 import io.gatta.core.agent.model.AgentModelClient.ToolResult
+import io.gatta.core.agent.runtime.AgentRunController
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -15,7 +16,7 @@ internal object AskToolProvider : AgentToolProvider {
     override fun declare(tools: JSONArray, options: ToolProviderOptions) = AgentAskToolCatalog.appendTo(tools)
 
     override fun bind(environment: ToolProviderEnvironment): BoundToolProvider =
-        BoundToolProvider { _, args -> ToolResult(askUserQuestion(args)) }
+        BoundToolProvider { _, args -> ToolResult(askUserQuestion(args, environment.runController)) }
 
     /**
      * 追问：把问题交给界面卡片，挂起等待用户操作后再把答案返回给模型。
@@ -23,7 +24,11 @@ internal object AskToolProvider : AgentToolProvider {
      * 这里用 runBlocking 是让工具调用保持同步语义——AgentLoop 的工具执行本身就在
      * runBlocking(Dispatchers.IO) 里，挂起期间不占用主线程，对话也不会断。
      */
-    private fun askUserQuestion(args: JSONObject): String {
+    private fun askUserQuestion(
+        args: JSONObject,
+        runController: AgentRunController? = null,
+    ): String {
+        runController?.throwIfCancelled()
         val raw = args.optJSONArray("questions")
             ?: return providerError("INVALID_ARGUMENT", "questions 必须是数组")
         if (raw.length() == 0) {
@@ -52,7 +57,21 @@ internal object AskToolProvider : AgentToolProvider {
         if (questions.isEmpty()) {
             return providerError("INVALID_ARGUMENT", "没有可用的题干")
         }
-        val answers = runBlocking { AskUserQuestionHub.openAndAwait(AskUserQuestionHub.nextRequestId(), questions) }
+        val requestId = AskUserQuestionHub.nextRequestId()
+        val cancelBinding = runController?.register { AskUserQuestionHub.cancel(requestId) }
+        val answers = try {
+            if (runController != null) {
+                runController.measureInteractiveWait {
+                    runBlocking { AskUserQuestionHub.openAndAwait(requestId, questions) }
+                }
+            } else {
+                runBlocking { AskUserQuestionHub.openAndAwait(requestId, questions) }
+            }
+        } finally {
+            cancelBinding?.close()
+        }
+        // 必须在处理结果前再验一次取消，避免把被中止的空答案误当成「用户跳过全部问题」。
+        runController?.throwIfCancelled()
         val body = JSONObject()
             .put("ok", true)
             .put("skipped_all", answers.isEmpty())

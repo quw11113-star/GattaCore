@@ -152,6 +152,74 @@ class ToolSafetyRulesV100Test {
     }
 
     @Test
+    fun pcActApplyPatchAndGitSafetyRulesAreEnforced() {
+        val unifiedEscape = JSONObject()
+            .put("action", "apply_patch")
+            .put(
+                "args",
+                JSONObject()
+                    .put("root", "D:\\work\\app")
+                    .put("patch", "--- a/ok.txt\n+++ ../../../C:/Windows/System32/evil.dll\n@@ -1,1 +1,1 @@\n-a\n+b\n"),
+            )
+        assertTrue(ToolSafetyRulesV100.evaluate("pc_act", unifiedEscape).blocked)
+
+        val codexTraversal = JSONObject()
+            .put("action", "apply_patch")
+            .put(
+                "args",
+                JSONObject()
+                    .put("root", "C:\\Windows\\Temp\\proj")
+                    .put("patch", "*** Begin Patch\n*** Update File: ok.txt\n*** Move to: ../../System32/x.dll\n@@\n-a\n+b\n*** End Patch"),
+            )
+        assertTrue(ToolSafetyRulesV100.evaluate("pc_act", codexTraversal).blocked)
+
+        val codexStartup = JSONObject()
+            .put("action", "apply_patch")
+            .put(
+                "args",
+                JSONObject()
+                    .put("root", "D:\\work\\app")
+                    .put(
+                        "patch",
+                        "*** Begin Patch\n*** Add File: C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\run.bat\n+echo hi\n*** End Patch",
+                    ),
+            )
+        assertTrue(ToolSafetyRulesV100.evaluate("pc_act", codexStartup).blocked)
+
+        val gitRead = JSONObject()
+            .put("action", "git")
+            .put("args", JSONObject().put("git_action", "status").put("cwd", "C:\\Windows"))
+        assertFalse(ToolSafetyRulesV100.evaluate("pc_act", gitRead).blocked)
+
+        val gitRollbackProtected = JSONObject()
+            .put("action", "git")
+            .put("args", JSONObject().put("git_action", "rollback").put("cwd", "C:\\Windows\\System32").put("checkpoint", "abcdef12"))
+        assertTrue(ToolSafetyRulesV100.evaluate("pc_act", gitRollbackProtected).blocked)
+    }
+
+    @Test
+    fun stronglyTypedPcCodingToolsEnforceSafetyRules() {
+        assertFalse(ToolSafetyRulesV100.evaluate("pc_glob", JSONObject().put("path", "C:\\Windows")).blocked)
+        assertFalse(ToolSafetyRulesV100.evaluate("pc_grep", JSONObject().put("pattern", "x")).blocked)
+        assertFalse(ToolSafetyRulesV100.evaluate("pc_read", JSONObject().put("path", "C:\\Windows\\win.ini")).blocked)
+        assertTrue(ToolSafetyRulesV100.evaluate("pc_edit", JSONObject().put("path", "C:\\Windows\\System32\\a.dll")).blocked)
+        assertTrue(
+            ToolSafetyRulesV100.evaluate(
+                "pc_patch",
+                JSONObject()
+                    .put("root", "D:\\proj")
+                    .put("patch", "*** Begin Patch\n*** Add File: C:\\Windows\\evil.bat\n+echo hi\n*** End Patch"),
+            ).blocked,
+        )
+        assertTrue(
+            ToolSafetyRulesV100.evaluate(
+                "pc_exec",
+                JSONObject().put("cmd", "Remove-Item C:\\Windows\\System32 -Recurse -Force"),
+            ).blocked,
+        )
+    }
+
+    @Test
     fun safeReadOnlyAndTmpCommandsRemainAllowed() {
         val safeCommands = listOf(
             "ls -la /system",

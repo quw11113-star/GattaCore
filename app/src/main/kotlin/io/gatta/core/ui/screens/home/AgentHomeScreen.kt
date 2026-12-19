@@ -5,12 +5,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import io.gatta.core.ui.components.AgentChatBody
 import io.gatta.core.ui.components.ChatUiSurfaceHost
 import io.gatta.core.ui.components.AgentConversationLoadState
 import io.gatta.core.ui.components.LocalRoleplayChat
 import io.gatta.core.ui.components.LocalAgentBrowserSession
+import io.gatta.core.ui.components.SessionHandoffActionBar
+import io.gatta.core.ui.components.SessionHandoffParentBanner
 import io.gatta.core.agent.browser.BrowserSessionRegistry
 import io.gatta.core.ui.components.chatConversationCompositionKey
 import io.gatta.core.ui.model.AgentChatHomeUiState
@@ -56,67 +59,79 @@ internal fun AgentHomeScreen(
                 LocalAgentBrowserSession provides browser,
             ) {
                 ChatUiSurfaceHost(modifier = modifier) {
-                    AgentChatBody(
-                        conversationKey = conversationKey,
-                        onOpenModelProviders = onOpenModelProviders,
-                        messages = state.messages,
-                        modelPickerState = modelPickerState,
-                        isCompacting = state.isCompacting,
-                        input = state.input,
-                        isStreaming = state.isStreaming,
-                        reasoningEffort = state.reasoningEffort,
-                        availableReasoningEfforts = state.availableReasoningEfforts,
-                        pendingImages = state.pendingImages,
-                        pendingFileReferences = state.pendingFileReferences,
-                        queuedMessages = state.queuedMessages,
-                        inputSyncVersion = state.inputSyncVersion,
-                        messageEdit = state.messageEdit,
-                        onReasoningEffortChange = { onAction(AgentHomeAction.ReasoningEffortChanged(it)) },
-                        onCompactContext = { onAction(AgentHomeAction.CompactContext) },
-                        canCompactContext = state.canCompactContext,
-                        onModelSelected = { onAction(AgentHomeAction.ModelSelected(it)) },
-                        onSubmit = { text -> onAction(AgentHomeAction.SubmitMessage(text)) },
-                        onInterruptAndSubmit = { text -> onAction(AgentHomeAction.InterruptAndSubmitMessage(text)) },
-                        onSteerQueuedMessage = { id -> onAction(AgentHomeAction.SteerQueuedMessage(id)) },
-                        onRecallQueuedMessage = { id, draft -> onAction(AgentHomeAction.RecallQueuedMessage(id, draft)) },
-                        onRemoveQueuedMessage = { id -> onAction(AgentHomeAction.RemoveQueuedMessage(id)) },
-                        onStop = { onAction(AgentHomeAction.StopRun) },
-                        onAttachImage = { uri -> onAction(AgentHomeAction.ImageAttached(uri)) },
-                        onRemoveImage = { id -> onAction(AgentHomeAction.RemoveImage(id)) },
-                        onAttachFiles = { uris -> onAction(AgentHomeAction.FilesAttached(uris)) },
-                        onAttachFolder = { uri -> onAction(AgentHomeAction.FolderAttached(uri)) },
-                        onAttachFilePath = { path -> onAction(AgentHomeAction.FilePathAttached(path)) },
-                        onRemoveFileReference = { id -> onAction(AgentHomeAction.RemoveFileReference(id)) },
-                        onEditMessage = { id -> onAction(AgentHomeAction.EditMessage(id)) },
-                        onCancelMessageEdit = { onAction(AgentHomeAction.CancelMessageEdit) },
-                        onDeleteMessage = { id -> onAction(AgentHomeAction.DeleteMessage(id)) },
-                        onRegenerateMessage = { id -> onAction(AgentHomeAction.RegenerateMessage(id)) },
-                        onSelectReplyCandidate = { id, index -> onAction(AgentHomeAction.SelectReplyCandidate(id, index)) },
-                        onSuggestionClick = { prompt ->
-                            onAction(AgentHomeAction.SubmitMessage(prompt))
-                        },
-                        onQuickPrompt = { prompt ->
-                            onAction(AgentHomeAction.PrefillInput(prompt))
-                        },
-                        replySuggestions = state.replySuggestions,
-                        penetrationMode = state.penetrationMode,
-                        goalConversationId = conversationKey,
-                        onAdvanceGoal = { prompt ->
-                            onAction(AgentHomeAction.AdvanceGoal(prompt))
-                        },
-                        onPenetrationModeChange = { enabled ->
-                            onAction(AgentHomeAction.PenetrationModeChanged(enabled))
-                        },
-                        onRunTraceClick = { onAction(AgentHomeAction.ExpandRunTrace) },
-                        onOpenBrowser = { onAction(AgentHomeAction.OpenBrowser) },
-                        hasEarlierMessages = state.hasEarlierMessages,
-                        messageStartIndex = state.messageStartIndex,
-                        historyLoadState = historyLoadState,
-                        onLoadEarlierMessages = { onAction(AgentHomeAction.LoadEarlierMessages) },
-                        onHistoryViewportChanged = { onAction(AgentHomeAction.HistoryViewportChanged(it)) },
-                        isDrawerOpen = isDrawerOpen,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        state.parentConversationId?.let { parentId ->
+                            SessionHandoffParentBanner(
+                                parentConversationId = parentId,
+                                handoffDepth = state.handoffDepth,
+                                handoffBriefJson = state.handoffBriefJson,
+                                onOpenParent = { onAction(AgentHomeAction.OpenConversation(parentId)) },
+                            )
+                        }
+                        SessionHandoffActionBar(
+                            pendingDirectiveJson = state.pendingHandoffDirectiveJson,
+                            childConversationId = state.handoffChildConversationId,
+                            onAcceptPending = { onAction(AgentHomeAction.AcceptPendingHandoff) },
+                            onOpenChild = { childId -> onAction(AgentHomeAction.OpenConversation(childId)) },
+                        )
+                        AgentChatBody(
+                            conversationKey = conversationKey,
+                            onOpenModelProviders = onOpenModelProviders,
+                            messages = state.messages,
+                            modelPickerState = modelPickerState,
+                            isCompacting = state.isCompacting,
+                            input = state.input,
+                            isStreaming = state.isStreaming,
+                            reasoningEffort = state.reasoningEffort,
+                            availableReasoningEfforts = state.availableReasoningEfforts,
+                            pendingImages = state.pendingImages,
+                            pendingFileReferences = state.pendingFileReferences,
+                            queuedMessages = state.queuedMessages,
+                            inputSyncVersion = state.inputSyncVersion,
+                            messageEdit = state.messageEdit,
+                            onReasoningEffortChange = { onAction(AgentHomeAction.ReasoningEffortChanged(it)) },
+                            onCompactContext = { onAction(AgentHomeAction.CompactContext) },
+                            canCompactContext = state.canCompactContext,
+                            onModelSelected = { onAction(AgentHomeAction.ModelSelected(it)) },
+                            onSubmit = { text -> onAction(AgentHomeAction.SubmitMessage(text)) },
+                            onInterruptAndSubmit = { text -> onAction(AgentHomeAction.InterruptAndSubmitMessage(text)) },
+                            onSteerQueuedMessage = { id -> onAction(AgentHomeAction.SteerQueuedMessage(id)) },
+                            onRecallQueuedMessage = { id, draft -> onAction(AgentHomeAction.RecallQueuedMessage(id, draft)) },
+                            onRemoveQueuedMessage = { id -> onAction(AgentHomeAction.RemoveQueuedMessage(id)) },
+                            onStop = { onAction(AgentHomeAction.StopRun) },
+                            onAttachImage = { uri -> onAction(AgentHomeAction.ImageAttached(uri)) },
+                            onRemoveImage = { id -> onAction(AgentHomeAction.RemoveImage(id)) },
+                            onAttachFiles = { uris -> onAction(AgentHomeAction.FilesAttached(uris)) },
+                            onAttachFolder = { uri -> onAction(AgentHomeAction.FolderAttached(uri)) },
+                            onAttachFilePath = { path -> onAction(AgentHomeAction.FilePathAttached(path)) },
+                            onRemoveFileReference = { id -> onAction(AgentHomeAction.RemoveFileReference(id)) },
+                            onEditMessage = { id -> onAction(AgentHomeAction.EditMessage(id)) },
+                            onCancelMessageEdit = { onAction(AgentHomeAction.CancelMessageEdit) },
+                            onDeleteMessage = { id -> onAction(AgentHomeAction.DeleteMessage(id)) },
+                            onRegenerateMessage = { id -> onAction(AgentHomeAction.RegenerateMessage(id)) },
+                            onSelectReplyCandidate = { id, index -> onAction(AgentHomeAction.SelectReplyCandidate(id, index)) },
+                            onSuggestionClick = { prompt ->
+                                onAction(AgentHomeAction.SubmitMessage(prompt))
+                            },
+                            onQuickPrompt = { prompt ->
+                                onAction(AgentHomeAction.PrefillInput(prompt))
+                            },
+                            replySuggestions = state.replySuggestions,
+                            goalConversationId = conversationKey,
+                            onAdvanceGoal = { prompt ->
+                                onAction(AgentHomeAction.AdvanceGoal(prompt))
+                            },
+                            onRunTraceClick = { onAction(AgentHomeAction.ExpandRunTrace) },
+                            onOpenBrowser = { onAction(AgentHomeAction.OpenBrowser) },
+                            hasEarlierMessages = state.hasEarlierMessages,
+                            messageStartIndex = state.messageStartIndex,
+                            historyLoadState = historyLoadState,
+                            onLoadEarlierMessages = { onAction(AgentHomeAction.LoadEarlierMessages) },
+                            onHistoryViewportChanged = { onAction(AgentHomeAction.HistoryViewportChanged(it)) },
+                            isDrawerOpen = isDrawerOpen,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }

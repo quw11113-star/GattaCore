@@ -143,8 +143,10 @@ internal object ToolAuthorizationGuard {
             ToolAuthorizationHub.cancel(requestId)
         }
         val decision = try {
-            runBlocking {
-                ToolAuthorizationHub.requestAndAwait(pending)
+            runController.measureInteractiveWait {
+                runBlocking {
+                    ToolAuthorizationHub.requestAndAwait(pending)
+                }
             }
         } finally {
             cancelBinding.close()

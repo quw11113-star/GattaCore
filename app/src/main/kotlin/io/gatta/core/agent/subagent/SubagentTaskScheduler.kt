@@ -153,12 +153,18 @@ internal class SubagentTaskScheduler(
             val queued = repository.queued(freeSlots)
             queued.forEach { row ->
                 if (active.containsKey(row.id)) return@forEach
+                val timedOutByWatchdog = AtomicBoolean(false)
                 val job = scope.launch(start = CoroutineStart.LAZY) {
+                    var terminalMarked = false
                     try {
                         if (!repository.claim(row.id)) return@launch
                         val remaining = row.deadlineAt?.minus(now())
                         if (remaining != null && remaining <= 0L) {
                             repository.timeOut(row.id, "任务在排队阶段就已超过截止时间，尚未开始执行")
+                            io.gatta.core.agent.runtime.BackgroundLiveMonitorHub.markSubagentTerminal(
+                                row.id, SubagentActivitySnapshot.STATUS_FAILED, "排队超时",
+                            )
+                            terminalMarked = true
                             return@launch
                         }
                         val outcome = worker.execute(row) { action ->
@@ -168,9 +174,16 @@ internal class SubagentTaskScheduler(
                         io.gatta.core.agent.runtime.BackgroundLiveMonitorHub.markSubagentTerminal(
                             row.id, SubagentActivitySnapshot.STATUS_COMPLETED, "已完成",
                         )
+                        terminalMarked = true
+                        publishCompletion(row, status = "completed", output = outcome.output, error = "")
                     } catch (cancelled: CancellationException) {
-                        withContext(NonCancellable) {
-                            repository.cancelQueued(row.id) || repository.finishCancelled(row.id)
+                        if (timedOutByWatchdog.get()) {
+                            terminalMarked = true
+                        } else {
+                            val partial = runCatching { worker.partialOutput(row.id) }.getOrDefault("")
+                            withContext(NonCancellable) {
+                                repository.cancelQueued(row.id) || repository.finishCancelled(row.id, partialOutput = partial)
+                            }
                         }
                     } catch (failure: Throwable) {
                         io.gatta.core.agent.runtime.BackgroundLiveMonitorHub.markSubagentTerminal(
@@ -178,21 +191,41 @@ internal class SubagentTaskScheduler(
                             SubagentActivitySnapshot.STATUS_FAILED,
                             failure.message ?: failure.javaClass.simpleName,
                         )
+                        terminalMarked = true
+                        val fallbackPartial = runCatching { worker.partialOutput(row.id) }.getOrDefault("")
+                        val finalError = if (failure is SubagentTaskFailure) {
+                            failure.message ?: "子任务执行失败"
+                        } else {
+                            failure.message ?: failure.javaClass.simpleName
+                        }
+                        val finalPartial = if (failure is SubagentTaskFailure) {
+                            failure.partialOutput.ifBlank { fallbackPartial }
+                        } else {
+                            fallbackPartial
+                        }
                         withContext(NonCancellable) {
                             if (failure is SubagentTaskFailure) {
                                 repository.fail(
                                     taskId = row.id,
-                                    error = failure.message ?: "子任务执行失败",
+                                    error = finalError,
+                                    partialOutput = finalPartial,
                                     resumeHistoryJson = failure.historyJson,
                                 )
                             } else {
-                                repository.fail(row.id, failure.message ?: failure.javaClass.simpleName)
+                                repository.fail(
+                                    taskId = row.id,
+                                    error = finalError,
+                                    partialOutput = finalPartial,
+                                )
                             }
                         }
+                        publishCompletion(row, status = "failed", output = finalPartial, error = finalError)
                     } finally {
-                        io.gatta.core.agent.runtime.BackgroundLiveMonitorHub.markSubagentTerminal(
-                            row.id, SubagentActivitySnapshot.STATUS_CANCELLED, "已停止",
-                        )
+                        if (!terminalMarked) {
+                            io.gatta.core.agent.runtime.BackgroundLiveMonitorHub.markSubagentTerminal(
+                                row.id, SubagentActivitySnapshot.STATUS_CANCELLED, "已停止",
+                            )
+                        }
                         active.remove(row.id)
                         lastProgressAt.remove(row.id)
                         // 先唤醒 pump 补位，由 pump 统一判断租约，避免完成-启动之间租约闪断。
@@ -207,10 +240,19 @@ internal class SubagentTaskScheduler(
                     scope.launch {
                         delay((deadline - now()).coerceAtLeast(0L))
                         if (!active.containsKey(row.id)) return@launch
+                        // 先采集已经落盘的文件与部分输出，避免超时把前几十分钟的产物一并清空。
+                        val partial = runCatching { worker.partialOutput(row.id) }.getOrDefault("")
                         // 先落终态再取消：timeOut 只对 running 生效，若此刻还在 claim 的窗口里
                         // 就会返回 false，这时不能取消 job——否则任务留在 queued，pump 会反复捡起来。
-                        val marked = withContext(NonCancellable) { repository.timeOut(row.id, TIMEOUT_MESSAGE) }
+                        val marked = withContext(NonCancellable) {
+                            repository.timeOut(row.id, TIMEOUT_MESSAGE, partialOutput = partial)
+                        }
                         if (!marked) return@launch
+                        timedOutByWatchdog.set(true)
+                        io.gatta.core.agent.runtime.BackgroundLiveMonitorHub.markSubagentTerminal(
+                            row.id, SubagentActivitySnapshot.STATUS_FAILED, "执行超时",
+                        )
+                        publishCompletion(row, status = "timed_out", output = partial, error = TIMEOUT_MESSAGE)
                         worker.cancel(row.id)
                         job.cancel(CancellationException(TIMEOUT_MESSAGE))
                     }
@@ -232,6 +274,29 @@ internal class SubagentTaskScheduler(
         if (stamp - previous < PROGRESS_MIN_INTERVAL_MS) return
         lastProgressAt[taskId] = stamp
         scope.launch { runCatching { repository.updateProgress(taskId, action) } }
+    }
+
+    private fun publishCompletion(
+        row: SubagentTaskRecord,
+        status: String,
+        output: String,
+        error: String,
+    ) {
+        val parsed = SubagentDelivery.split(output)
+        SubagentCompletionBus.publish(
+            SubagentTerminalEvent(
+                taskId = row.id,
+                conversationKey = row.parentConversationKey,
+                subagentType = row.subagentType,
+                title = row.title,
+                status = status,
+                output = output,
+                error = error,
+                files = parsed.files,
+                parentQuestion = parsed.parentQuestion,
+                completedAt = now(),
+            ),
+        )
     }
 
     /** 队列有活动任务就保住前台服务，空了立刻放掉；被系统拒绝时只记一次，不反复重试。 */
@@ -280,10 +345,14 @@ internal data class SubagentTaskOutcome(
 internal class SubagentTaskFailure(
     message: String,
     val historyJson: String = "[]",
+    val partialOutput: String = "",
 ) : Exception(message)
 
 internal fun interface SubagentTaskWorker {
     suspend fun execute(task: SubagentTaskRecord, onProgress: (String) -> Unit): SubagentTaskOutcome
+
+    /** 返回运行中已经写出的文件清单或部分文字，供超时/取消时抢救落盘。 */
+    fun partialOutput(taskId: String): String = ""
 
     fun cancel(taskId: String) = Unit
 }

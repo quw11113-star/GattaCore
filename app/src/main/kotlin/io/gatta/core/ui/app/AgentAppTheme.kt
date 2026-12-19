@@ -19,6 +19,7 @@ import io.gatta.core.ui.components.InstrumentPalettes
 import io.gatta.core.ui.components.InstrumentSurfaceMode
 import io.gatta.core.ui.components.InstrumentSurfaceStore
 import io.gatta.core.ui.components.LocalInstrumentPalette
+import io.gatta.core.ui.components.animatedInstrumentPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -42,7 +43,7 @@ fun AgentAppTheme(
         Unit
     }
     val surfaceMode = InstrumentSurfaceStore.mode
-    val palette = remember(surfaceMode) { InstrumentPalettes.forMode(surfaceMode) }
+    val palette = animatedInstrumentPalette(remember(surfaceMode) { InstrumentPalettes.forMode(surfaceMode) })
     val isDark = surfaceMode != InstrumentSurfaceMode.PAPER
     val colorSchemeMode = if (isDark) ColorSchemeMode.Dark else ColorSchemeMode.Light
 
@@ -57,26 +58,24 @@ fun AgentAppTheme(
     }
     val baseColors = controller.currentColors()
     // 将整个 MiuixTheme 根色板统一映射到极简仪器三态调色板，覆盖全部弹窗、输入框、滑块与 35+ 二级页。
-    val themedColors = remember(baseColors, palette) {
-        val solidBg = if (palette.mode == InstrumentSurfaceMode.VEIL) Color(0xFF0B0D12) else palette.canvas
-        baseColors.copy(
-            background = solidBg,
-            onBackground = palette.textPrimary,
-            surface = palette.surface,
-            onSurface = palette.textPrimary,
-            surfaceVariant = palette.code,
-            surfaceContainer = palette.surface,
-            surfaceContainerHigh = palette.elevated,
-            surfaceContainerHighest = palette.code,
-            onSurfaceVariantSummary = palette.textSecondary,
-            onSurfaceVariantActions = palette.textSecondary,
-            primary = palette.accent,
-            onPrimary = Color.White,
-            primaryContainer = palette.accentSoft,
-            outline = palette.lineStrong,
-            dividerLine = palette.lineSubtle,
-        )
-    }
+    val solidBg = if (palette.mode == InstrumentSurfaceMode.VEIL) Color(0xFF0B0D12) else palette.canvas
+    val themedColors = baseColors.copy(
+        background = solidBg,
+        onBackground = palette.textPrimary,
+        surface = palette.surface,
+        onSurface = palette.textPrimary,
+        surfaceVariant = palette.code,
+        surfaceContainer = palette.surface,
+        surfaceContainerHigh = palette.elevated,
+        surfaceContainerHighest = palette.code,
+        onSurfaceVariantSummary = palette.textSecondary,
+        onSurfaceVariantActions = palette.textSecondary,
+        primary = palette.accent,
+        onPrimary = Color.White,
+        primaryContainer = palette.accentSoft,
+        outline = palette.lineStrong,
+        dividerLine = palette.lineSubtle,
+    )
 
     // 背景图分析（供 VEIL 壁纸轻纱表皮使用）
     val bgSettings = appearance.backgroundImage

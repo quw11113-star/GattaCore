@@ -43,6 +43,9 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         val roleplay: RoleplayBinding?,
         val roleplayMessages: RoleplayMessageState,
         val modelId: String?,
+        val parentConversationId: String?,
+        val handoffDepth: Int,
+        val handoffBriefJson: String,
         val messages: List<AgentChatMessageUi>,
         val history: List<AgentModelClient.ConversationMessage>,
         val journal: List<AgentModelClient.ConversationMessage>,
@@ -52,13 +55,17 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         constructor(state: AgentChatHomeUiState, title: String, updatedAt: Long) : this(
             title, updatedAt, state.reasoningEffort, state.appliedRuntimeRunIds,
             state.roleplay, if (state.roleplay == null) RoleplayMessageState() else state.roleplayMessages,
-            state.modelId, state.messages, state.history, state.journal.ifEmpty { state.history },
+            state.modelId, state.parentConversationId, state.handoffDepth, state.handoffBriefJson,
+            state.messages, state.history, state.journal.ifEmpty { state.history },
             state.isConversationLoaded, state.messageStartIndex,
         )
 
         fun sameMetadata(other: Content): Boolean =
             title == other.title && updatedAt == other.updatedAt && reasoningEffort == other.reasoningEffort &&
                 appliedRuntimeRunIds == other.appliedRuntimeRunIds && roleplay == other.roleplay &&
-                roleplayMessages == other.roleplayMessages && modelId == other.modelId
+                roleplayMessages == other.roleplayMessages && modelId == other.modelId &&
+                parentConversationId == other.parentConversationId &&
+                handoffDepth == other.handoffDepth &&
+                handoffBriefJson == other.handoffBriefJson
     }
 }

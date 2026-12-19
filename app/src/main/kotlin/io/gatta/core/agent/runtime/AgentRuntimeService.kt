@@ -1412,6 +1412,22 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             instance.mainHandler.post { instance.handleGattaUiVisibilityChanged() }
         }
 
+        internal fun steerConversationSystem(conversationId: String, text: String): Boolean {
+            if (conversationId.isBlank() || text.isBlank()) return false
+            val instance = activeInstance ?: return false
+            val target = instance.runs.all()
+                .firstOrNull { it.conversationId == conversationId && !it.session.isTerminal }
+                ?: return false
+            return target.session.steerSystem(text)
+        }
+
+        internal fun hasActiveRun(conversationId: String): Boolean {
+            if (conversationId.isBlank()) return false
+            val instance = activeInstance ?: return false
+            return instance.runs.all()
+                .any { it.conversationId == conversationId && !it.session.isTerminal }
+        }
+
         private const val ACTION_KEEP_ALIVE = "io.gatta.core.agent.runtime.KEEP_ALIVE"
         private const val HIDE_DELAY_MS = 2_500L
         private const val RESULT_REVIEW_DELAY_MS = 120_000L

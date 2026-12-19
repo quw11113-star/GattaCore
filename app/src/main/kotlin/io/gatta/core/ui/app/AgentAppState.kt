@@ -161,7 +161,47 @@ internal class AgentAppState(
     )
         private set
 
+    private val orchestratorBridge = object : io.gatta.core.agent.taskqueue.ConversationDispatchBridge {
+        override fun isConversationBusy(conversationId: String): Boolean {
+            if (runStore.activeRunId(conversationId) != null) return true
+            val state = conversationsById[conversationId]
+            if (state != null && (state.isStreaming || state.isCompacting)) return true
+            return io.gatta.core.agent.runtime.AgentRuntimeService.hasActiveRun(conversationId)
+        }
+
+        override fun dispatchHiddenTurn(conversationId: String, prompt: String): Boolean =
+            dispatchHiddenGoalOrReportTurn(conversationId, prompt)
+
+        override fun trySteerSystem(conversationId: String, text: String): Boolean =
+            io.gatta.core.agent.runtime.AgentRuntimeService.steerConversationSystem(conversationId, text)
+
+        override fun syncGoalUiState(
+            conversationId: String,
+            goalText: String,
+            active: Boolean,
+            round: Int,
+            statusText: String,
+        ) {
+            scope.launch(Dispatchers.Main.immediate) {
+                if (goalText.isBlank() && !active && round == 0) {
+                    io.gatta.core.ui.components.AgentGoalStore.clear(conversationId)
+                } else {
+                    io.gatta.core.ui.components.AgentGoalStore.update(conversationId) { current ->
+                        current.copy(
+                            text = goalText,
+                            active = active,
+                            rounds = round,
+                            editing = false,
+                            statusText = statusText,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     init {
+        io.gatta.core.agent.taskqueue.LongTaskOrchestrator.attachBridge(orchestratorBridge)
         refreshConversationSummaries()
         observeRuntimeSelection()
         observeConversationChanges()
@@ -1125,39 +1165,42 @@ internal class AgentAppState(
         return withContext(Dispatchers.IO) { ConversationMarkdownExporter.export(
             title = title,
             messages = AgentConversationStore.loadAllMessages(appContext, conversationId),
-            labels = ConversationMarkdownExporter.Labels(
-                user = appContext.getString(R.string.conversation_export_user),
-                assistant = appContext.getString(R.string.conversation_export_assistant),
-                thinking = appContext.getString(R.string.conversation_export_thinking),
-                toolLineFormat = appContext.getString(R.string.conversation_export_tool_line),
-                toolsLineFormat = appContext.getString(R.string.conversation_export_tools_line),
-                argumentsFormat = appContext.getString(R.string.conversation_export_tool_arguments),
-                resultFormat = appContext.getString(R.string.conversation_export_tool_result),
-                imagesFormat = appContext.getString(R.string.conversation_export_images),
-                toolStatusRunning = appContext.getString(R.string.tool_status_running),
-                toolStatusSuccess = appContext.getString(R.string.tool_status_success),
-                toolStatusFailed = appContext.getString(R.string.tool_status_failed),
-                toolStatusUnknown = appContext.getString(R.string.tool_status_unknown),
-                noticeStopped = noticeText(SystemNoticeCode.Stopped),
-                noticeEmptyResult = noticeText(SystemNoticeCode.EmptyResult),
-                noticeModelRetry = noticeText(SystemNoticeCode.ModelRetry),
-                noticeContextCompaction = noticeText(SystemNoticeCode.ContextCompaction),
-                noticeRuntimeFailed = noticeText(SystemNoticeCode.RuntimeFailed),
-                noticeInterrupted = noticeText(SystemNoticeCode.Interrupted),
-            ),
+            labels = buildConversationMarkdownLabels(appContext),
         ) }
     }
 
-    private fun noticeText(code: SystemNoticeCode): String = appContext.getString(
-        when (code) {
-            SystemNoticeCode.Stopped -> R.string.system_notice_stopped
-            SystemNoticeCode.EmptyResult -> R.string.system_notice_empty_result
-            SystemNoticeCode.ContextCompaction -> R.string.context_compaction
-            SystemNoticeCode.ModelRetry -> R.string.system_notice_model_retry
-            SystemNoticeCode.RuntimeFailed -> R.string.system_notice_runtime_failed
-            SystemNoticeCode.Interrupted -> R.string.system_notice_interrupted
-        },
-    )
+    private fun noticeText(code: SystemNoticeCode): String = systemNoticeText(appContext, code)
+
+    fun onCleared() {
+        io.gatta.core.agent.taskqueue.LongTaskOrchestrator.detachBridge(orchestratorBridge)
+    }
+
+    /** 跨页面或后台状态下对指定会话投递隐藏轮次（用于长任务推进与子智能体完成/请示自动唤醒）。 */
+    private fun dispatchHiddenGoalOrReportTurn(conversationId: String, prompt: String): Boolean {
+        if (conversationId.isBlank() || prompt.isBlank()) return false
+        if (conversationId in pendingConversationDeletes) return false
+        val isInitialGoalTurn = prompt.contains("这是长任务自动推进第 1 轮")
+        scope.launch(Dispatchers.Main.immediate) {
+            withLoadedConversations(setOf(conversationId)) {
+                withContext(Dispatchers.Main.immediate) {
+                    val state = conversationsById[conversationId] ?: return@withContext
+                    if (!state.isConversationLoaded || state.isStreaming || state.isCompacting) return@withContext
+                    if (runStore.activeRunId(conversationId) != null) return@withContext
+                    dispatchMessageToConversation(
+                        conversationId = conversationId,
+                        state = state,
+                        prompt = prompt,
+                        pendingImages = if (isInitialGoalTurn) state.pendingImages else emptyList(),
+                        pendingFileReferences = if (isInitialGoalTurn) state.pendingFileReferences else emptyList(),
+                        editBoundary = null,
+                        preserveCurrentDraft = !isInitialGoalTurn,
+                        hideUserBubble = true,
+                    )
+                }
+            }
+        }
+        return true
+    }
 
     /**
      * 目标推进：把指令交给模型，但不在对话里留下用户气泡。
@@ -1167,22 +1210,7 @@ internal class AgentAppState(
      */
     fun submitGoalAdvance(prompt: String) {
         val conversationId = selectedConversationId ?: return
-        if (conversationId in pendingConversationDeletes) return
-        val state = conversationsById[conversationId] ?: return
-        if (state.isStreaming || state.isCompacting) return
-        if (prompt.isBlank()) return
-        dispatchMessageToConversation(
-            conversationId = conversationId,
-            state = state,
-            prompt = prompt,
-            // 目标闭环与普通对话一致：把待发的图片/文件一起带进这一轮。
-            pendingImages = state.pendingImages,
-            pendingFileReferences = state.pendingFileReferences,
-            editBoundary = null,
-            // 推进时清空输入框，避免把上次的草稿或目标文本带进输入区。
-            preserveCurrentDraft = false,
-            hideUserBubble = true,
-        )
+        dispatchHiddenGoalOrReportTurn(conversationId, prompt)
     }
 
     fun sendCurrentMessage(submittedText: String? = null) {
@@ -1203,21 +1231,6 @@ internal class AgentAppState(
         } else if (!nextState.isStreaming) {
             dispatchQueuedMessage(selectedConversationId, promoted)
         }
-    }
-
-    /**
-     * 切换当前会话的渗透模式。
-     *
-     * 开启后该会话把漏洞库、单洞尝试与链式工具交给模型，关闭时这些工具从目录消失；
-     * 提权通道管理（escalation_*）不受影响。状态随会话持久化，工具目录在下一轮重建。
-     */
-    fun setPenetrationMode(enabled: Boolean) {
-        if (!homeState.isConversationLoaded) return
-        if (homeState.penetrationMode == enabled) return
-        updateCurrentConversation(
-            homeState.copy(penetrationMode = enabled),
-            updateTimestamp = false,
-        )
     }
 
     /**
@@ -1788,7 +1801,6 @@ internal class AgentAppState(
                         config = config.copy(supportsSearchSuggestions = true),
                         images = modelImages,
                         history = history,
-                        penetrationMode = state.penetrationMode,
                         handoff = AgentRuntimeWire.EntryHandoff(
                             id = runId,
                             source = AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE,
@@ -1823,38 +1835,6 @@ internal class AgentAppState(
             preparationJob.invokeOnCompletion { AgentExecutionService.release(leaseId) }
         }
         preparationJob.start()
-    }
-
-    private fun List<PendingImageUi>.toHistoryImages(): List<AgentModelClient.ModelImage> =
-        map { image ->
-            AgentModelClient.ModelImage(
-                reference = image.dataUrl,
-                mimeType = image.mimeType,
-                bytes = image.dataUrl.length,
-                source = image.uri,
-            )
-        }
-
-    private fun String.imageMimeType(): String =
-        takeIf { startsWith("data:") }
-            ?.substringAfter("data:")
-            ?.substringBefore(';')
-            ?.takeIf { it.startsWith("image/") }
-            ?: "image/jpeg"
-
-    private fun String.defaultConversationTitle(): String =
-        lineSequence().firstOrNull().orEmpty().trim().take(MAX_TITLE_CHARS)
-
-    private fun defaultConversationTitle(
-        request: String,
-        references: List<AgentFileReference>,
-    ): String = AgentFileReferencePolicy
-        .titleSource(request, references)
-        .defaultConversationTitle()
-
-    private fun String.defaultConversationTitleFromMessage(): String {
-        val parsed = AgentFileReferencePromptCodec.parse(this)
-        return defaultConversationTitle(parsed.request, parsed.references)
     }
 
     private fun showCompactedRevisionNotice() {
@@ -2004,7 +1984,7 @@ internal class AgentAppState(
                     )
                 }
                 val message = when {
-                    failures.size == 1 && references.isEmpty() -> failures.single().userMessage
+                    failures.size == 1 && references.isEmpty() -> fileReferenceErrorMessage(appContext, failures.single())
                     failures.isNotEmpty() -> appContext.resources.getQuantityString(
                         R.plurals.file_references_added_with_failures,
                         failures.size,
@@ -2021,21 +2001,6 @@ internal class AgentAppState(
         }
     }
 
-    private val AgentFileReferenceGateway.Error.userMessage: String
-        get() = when (this) {
-            AgentFileReferenceGateway.Error.UnsupportedDocumentProvider ->
-                appContext.getString(R.string.capability_import_denied)
-            AgentFileReferenceGateway.Error.InvalidPath -> appContext.getString(R.string.state_ui_please_enter_a_valid_absolute_path_6afeb4)
-            AgentFileReferenceGateway.Error.PathNotFound -> appContext.getString(R.string.state_ui_the_path_does_not_exist_or_is_no_longer_accessib_a9776e)
-            AgentFileReferenceGateway.Error.UnsupportedFileType -> appContext.getString(R.string.state_ui_only_supports_normal_files_and_folders_4adea0)
-            AgentFileReferenceGateway.Error.TypeMismatch -> appContext.getString(R.string.state_ui_the_selected_project_type_does_not_match_3a5c49)
-            AgentFileReferenceGateway.Error.RootUnavailable -> appContext.getString(R.string.state_ui_root_is_not_available_and_the_path_cannot_be_ver_fc4c81)
-            AgentFileReferenceGateway.Error.AccessDenied -> appContext.getString(R.string.capability_import_denied)
-            AgentFileReferenceGateway.Error.ImportFailed -> appContext.getString(R.string.capability_import_failed)
-            AgentFileReferenceGateway.Error.ImportTooLarge -> appContext.getString(R.string.capability_import_too_large)
-            AgentFileReferenceGateway.Error.ValidationTimedOut -> appContext.getString(R.string.state_ui_path_verification_timed_out_please_try_again_703687)
-        }
-
     fun stopCurrentRun() {
         val runId = runStore.activeRunId(selectedConversationId) ?: return
         stopRun(runId)
@@ -2043,6 +2008,7 @@ internal class AgentAppState(
 
     private fun stopRun(runId: String) {
         conversationIdForRun(runId)?.let { id ->
+            io.gatta.core.agent.taskqueue.LongTaskOrchestrator.stopGoal(id)
             conversationsById[id]?.let { state ->
                 val cleared = AgentMessageQueueReducer.clearInterruptFlags(state)
                 if (cleared !== state) {
@@ -2233,20 +2199,95 @@ internal class AgentAppState(
                 return@launch
             }
             if (!resultSaved || !resumeQueue || runStore.activeRunId(conversationId) != null) return@launch
+            val stoppedByUser = explicitlyStoppedByUser || stoppedDuringSettlement ||
+                (!result.ok && (result.error == LEGACY_STOPPED_ERROR || result.error == SYNTHETIC_STATUS_STOPPED))
             val finishedState = conversationsById[conversationId]
+            var dispatchedQueued = false
             if (finishedState != null && finishedState.queuedMessages.isNotEmpty()) {
-                val stoppedByUser = explicitlyStoppedByUser || stoppedDuringSettlement ||
-                    (!result.ok && (result.error == LEGACY_STOPPED_ERROR || result.error == SYNTHETIC_STATUS_STOPPED))
                 val (afterPopState, nextQueued) = AgentMessageQueueReducer.pollNextToSendAfterRun(
                     state = finishedState,
                     stoppedByUser = stoppedByUser,
                 )
                 updateConversation(conversationId, afterPopState, updateTimestamp = false)
                 if (nextQueued != null) {
+                    dispatchedQueued = true
                     dispatchQueuedMessage(conversationId, nextQueued)
                 }
             }
+            if (!dispatchedQueued && result.ok && result.handoffDirectiveJson.isNotBlank()) {
+                val directive = io.gatta.core.agent.handoff.SessionHandoffDirective.decodeOrNull(result.handoffDirectiveJson)
+                if (directive != null) {
+                    if (directive.autoStart) {
+                        executeHandoffToNewConversation(conversationId, directive)
+                    } else if (finishedState != null) {
+                        updateConversation(
+                            conversationId,
+                            finishedState.copy(pendingHandoffDirectiveJson = result.handoffDirectiveJson),
+                            updateTimestamp = false,
+                        )
+                    }
+                    return@launch
+                }
+            }
+            if (!dispatchedQueued) {
+                io.gatta.core.agent.taskqueue.LongTaskOrchestrator.onConversationRunFinished(
+                    conversationId = conversationId,
+                    content = result.content,
+                    ok = result.ok,
+                    stoppedByUser = stoppedByUser,
+                )
+            }
         }
+    }
+
+    fun acceptPendingHandoff(conversationId: String? = selectedConversationId) {
+        val parentId = conversationId ?: return
+        val parentState = conversationsById[parentId] ?: return
+        if (parentState.isStreaming || parentState.isCompacting) return
+        val directive = io.gatta.core.agent.handoff.SessionHandoffDirective
+            .decodeOrNull(parentState.pendingHandoffDirectiveJson) ?: return
+        executeHandoffToNewConversation(parentId, directive)
+    }
+
+    private fun executeHandoffToNewConversation(
+        parentId: String,
+        directive: io.gatta.core.agent.handoff.SessionHandoffDirective,
+    ) {
+        if (parentId in pendingConversationDeletes) return
+        val parentState = conversationsById[parentId] ?: return
+        val parentTitle = conversationTitles[parentId]?.takeIf { it.isNotBlank() }
+            ?: appContext.getString(R.string.conversation_unnamed)
+        val childId = newConversationId()
+        val now = System.currentTimeMillis()
+        val nextDepth = parentState.handoffDepth + 1
+        val brief = directive.brief.copy(
+            parentConversationId = parentId,
+            handoffDepth = parentState.handoffDepth,
+        )
+        val childTitle = brief.title.ifBlank { "$parentTitle · 接力 $nextDepth" }
+        val childState = emptyChatState(parentState.thinkingEnabled)
+            .withCurrentReasoningCapabilities()
+            .copy(
+                modelId = parentState.modelId,
+                reasoningEffort = parentState.reasoningEffort,
+                parentConversationId = parentId,
+                handoffDepth = nextDepth,
+                handoffBriefJson = io.gatta.core.agent.handoff.SessionHandoffBrief.encode(brief),
+            )
+        val updatedParent = parentState.copy(
+            pendingHandoffDirectiveJson = "",
+            handoffChildConversationId = childId,
+        )
+        updateConversation(parentId, updatedParent, updateTimestamp = false)
+        conversationsById = conversationsById + (childId to childState)
+        conversationTitles = conversationTitles + (childId to childTitle)
+        conversationUpdatedAt = conversationUpdatedAt + (childId to now)
+        selectedConversationId = childId
+        homeState = childState
+        conversationPaneState = conversationPaneState.copy(selectedConversationId = childId, searchQuery = "")
+        refreshConversationSummaries()
+        persistConversations()
+        dispatchHiddenGoalOrReportTurn(childId, brief.toContinuationPrompt())
     }
 
     private fun updateRunTrace(
@@ -2510,7 +2551,6 @@ internal class AgentAppState(
     }
 
     private companion object {
-        const val MAX_TITLE_CHARS = 24
         const val MAX_PREVIEW_CHARS = 48
         val LEGACY_STOPPED_ERROR = AppStrings.get(R.string.aas_014)
         const val SYNTHETIC_STATUS_STOPPED = "gatta_status:stopped"

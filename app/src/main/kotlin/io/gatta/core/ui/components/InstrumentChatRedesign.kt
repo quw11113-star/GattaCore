@@ -32,6 +32,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,8 +95,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.DpOffset
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.textureBlur
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -105,6 +114,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.isUnspecified
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -174,6 +185,7 @@ import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowListPopup
 
+
 // =============================================================================
 // 1. 精密仪器设计令牌（三套克制表皮：曜黑 INK / 素纸 PAPER / 壁纸轻纱 VEIL）
 // =============================================================================
@@ -201,6 +213,13 @@ data class InstrumentPalette(
     val accentSoft: Color,
     val ok: Color,
     val veilOverlay: Color,
+    val surfaceTop: Color = Color.Unspecified,
+    val elevatedTop: Color = Color.Unspecified,
+    val highlight: Color = Color(0x14FFFFFF),
+    val shadow: Color = Color.Black,
+    val shadowAlpha: Float = 0.4f,
+    val canvasTop: Color = Color.Unspecified,
+    val canvasBottom: Color = Color.Unspecified,
 )
 
 object InstrumentPalettes {
@@ -217,10 +236,17 @@ object InstrumentPalettes {
         textPrimary = Color(0xFFF2F3F5),
         textSecondary = Color(0xFF989EA8),
         textMuted = Color(0xFF5C626D),
-        accent = Color(0xFFFF4D2D),
-        accentSoft = Color(0x24FF4D2D),
+        accent = Color(0xFFF0583A),
+        accentSoft = Color(0x20F0583A),
         ok = Color(0xFF28C878),
         veilOverlay = Color.Transparent,
+        surfaceTop = Color(0xFF191B20),
+        elevatedTop = Color(0xFF23262D),
+        highlight = Color(0x1AFFFFFF),
+        shadow = Color.Black,
+        shadowAlpha = 0.55f,
+        canvasTop = Color(0xFF111216),
+        canvasBottom = Color(0xFF0A0B0D),
     )
 
     val Paper = InstrumentPalette(
@@ -236,10 +262,17 @@ object InstrumentPalettes {
         textPrimary = Color(0xFF151618),
         textSecondary = Color(0xFF5A5D64),
         textMuted = Color(0xFF93969E),
-        accent = Color(0xFFE03E1A),
-        accentSoft = Color(0x1AE03E1A),
+        accent = Color(0xFFD4462A),
+        accentSoft = Color(0x18D4462A),
         ok = Color(0xFF159957),
         veilOverlay = Color.Transparent,
+        surfaceTop = Color(0xFFF1EEE7),
+        elevatedTop = Color(0xFFFFFFFF),
+        highlight = Color(0xD9FFFFFF),
+        shadow = Color(0xFF3B2F20),
+        shadowAlpha = 0.10f,
+        canvasTop = Color(0xFFF8F6F1),
+        canvasBottom = Color(0xFFF1EEE6),
     )
 
     val Veil = InstrumentPalette(
@@ -255,10 +288,17 @@ object InstrumentPalettes {
         textPrimary = Color(0xFFF7F8FA),
         textSecondary = Color(0xFFC1C7D2),
         textMuted = Color(0xFF828A99),
-        accent = Color(0xFFFF5738),
-        accentSoft = Color(0x2EFF5738),
+        accent = Color(0xFFF26446),
+        accentSoft = Color(0x2AF26446),
         ok = Color(0xFF34D399),
         veilOverlay = Color(0xBD0B0D12),
+        surfaceTop = Color(0xB81B1F28),
+        elevatedTop = Color(0xE0222631),
+        highlight = Color(0x26FFFFFF),
+        shadow = Color.Black,
+        shadowAlpha = 0.35f,
+        canvasTop = Color.Transparent,
+        canvasBottom = Color.Transparent,
     )
 
     fun forMode(mode: InstrumentSurfaceMode): InstrumentPalette = when (mode) {
@@ -270,7 +310,7 @@ object InstrumentPalettes {
 
 val LocalInstrumentPalette = compositionLocalOf { InstrumentPalettes.Ink }
 
-private val MonoMetaStyle = TextStyle(
+internal val MonoMetaStyle = TextStyle(
     fontFamily = FontFamily.Monospace,
     fontSize = 10.sp,
     fontWeight = FontWeight.Medium,
@@ -278,7 +318,7 @@ private val MonoMetaStyle = TextStyle(
     fontFeatureSettings = "tnum",
 )
 
-private val MonoLabelStyle = TextStyle(
+internal val MonoLabelStyle = TextStyle(
     fontFamily = FontFamily.Monospace,
     fontSize = 11.sp,
     fontWeight = FontWeight.Medium,
@@ -291,12 +331,17 @@ internal fun InstrumentThemeHost(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val palette = remember(mode) { InstrumentPalettes.forMode(mode) }
+    val inherited = LocalInstrumentPalette.current
+    val palette = if (inherited.mode == mode) inherited else InstrumentPalettes.forMode(mode)
+    val bgModifier = when {
+        mode == InstrumentSurfaceMode.VEIL -> Modifier.background(palette.veilOverlay)
+        else -> palette.canvasBrush()?.let { Modifier.background(it) } ?: Modifier.background(palette.canvas)
+    }
     CompositionLocalProvider(LocalInstrumentPalette provides palette) {
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .background(if (mode == InstrumentSurfaceMode.VEIL) palette.veilOverlay else palette.canvas),
+                .then(bgModifier),
         ) {
             content()
         }
@@ -307,1180 +352,6 @@ internal fun InstrumentThemeHost(
 // 2. 高精 16×16 实时语义点阵与 GIF 工坊已迁移至同包 InstrumentDotMatrixEngine.kt
 // =============================================================================
 
-// =============================================================================
-// 3. 极简仪器顶栏（内置 statusBarsPadding 防止与状态栏重叠）
-// =============================================================================
-
-@Composable
-internal fun InstrumentChatTopBar(
-    agentTitle: String,
-    modelSubtitle: String,
-    isStreaming: Boolean,
-    surfaceMode: InstrumentSurfaceMode,
-    onCycleSurfaceMode: () -> Unit,
-    onOpenConversationPane: () -> Unit,
-    modifier: Modifier = Modifier,
-    homeCharacter: RoleplayChatUi? = null,
-    onOpenCharacter: () -> Unit = {},
-    actions: @Composable RowScope.() -> Unit,
-) {
-    val palette = LocalInstrumentPalette.current
-    val context = LocalContext.current
-    // 仅顶栏副标题放大到 11sp：MonoMetaStyle 在别处仍按 10sp 使用，不改全局定义。
-    val topBarMetaStyle = remember { MonoMetaStyle.copy(fontSize = 11.sp) }
-    var showMatrixStudio by remember { mutableStateOf(false) }
-    LaunchedEffect(context) { DotMatrixStore.init(context) }
-    val liveMatrixState = DotMatrixStore.liveState
-    val effectiveMatrixState = when {
-        liveMatrixState != DotMatrixState.IDLE -> liveMatrixState
-        isStreaming -> DotMatrixState.RUNNING
-        else -> DotMatrixState.IDLE
-    }
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(palette.headerBg)
-            .statusBarsPadding(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(58.dp)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LiveDotMatrixCore(
-                state = effectiveMatrixState,
-                onPulseClick = { showMatrixStudio = true },
-            )
-            Spacer(Modifier.width(8.dp))
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = if (homeCharacter != null) onOpenCharacter else onOpenConversationPane)
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (homeCharacter != null) {
-                    CharacterAvatar(
-                        name = homeCharacter.characterName,
-                        avatarPath = homeCharacter.avatarPath,
-                        size = 26.dp,
-                        shape = CircleShape,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = (homeCharacter?.characterName ?: agentTitle).uppercase(),
-                        style = TextStyle(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp,
-                        ),
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Text(
-                            text = modelSubtitle,
-                            style = topBarMetaStyle,
-                            color = palette.textSecondary,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Text(
-                            text = "/",
-                            style = topBarMetaStyle,
-                            color = palette.textMuted,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                        Text(
-                            text = when {
-                                effectiveMatrixState != DotMatrixState.IDLE -> effectiveMatrixState.tag
-                                isStreaming -> "RUNNING"
-                                else -> "READY"
-                            },
-                            style = topBarMetaStyle,
-                            maxLines = 1,
-                            softWrap = false,
-                            color = when (effectiveMatrixState) {
-                                DotMatrixState.IDLE, DotMatrixState.SUCCESS -> palette.ok
-                                else -> palette.accent
-                            },
-                        )
-                    }
-                }
-            }
-
-            IconButton(
-                onClick = onCycleSurfaceMode,
-                minWidth = 40.dp,
-                minHeight = 40.dp,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Contrast,
-                    contentDescription = stringResource(R.string.chat_topbar_action_switch_surface, surfaceMode.name),
-                    modifier = Modifier.size(18.dp),
-                    tint = palette.textSecondary,
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                content = actions,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.5.dp)
-                .background(palette.lineSubtle),
-        )
-    }
-    DotMatrixStudioDialog(
-        visible = showMatrixStudio,
-        currentState = effectiveMatrixState,
-        onDismiss = { showMatrixStudio = false },
-    )
-}
-
-// =============================================================================
-// 4. 编年体手稿消息条目（无气泡 · 全高贯通左侧引导竖线）
-// =============================================================================
-
-@Composable
-internal fun InstrumentUserEntry(
-    turnIndex: Int,
-    message: UserMessageUi,
-    actionsEnabled: Boolean,
-    isEditing: Boolean,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalInstrumentPalette.current
-    @Suppress("DEPRECATION")
-    val clipboardManager = LocalClipboardManager.current
-    val haptic = LocalHapticFeedback.current
-    val tooltipState = rememberTooltipState(isPersistent = true)
-    val visiblePrompt = remember(message.content) {
-        AgentFileReferencePromptCodec.parse(message.content)
-    }
-    val ordinal = remember(turnIndex) { turnIndex.toString().padStart(2, '0') }
-    val guideColor = if (isEditing) palette.accent else palette.lineStrong
-
-    LaunchedEffect(actionsEnabled) {
-        if (!actionsEnabled) tooltipState.dismiss()
-    }
-
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-            positioning = TooltipAnchorPosition.Below,
-        ),
-        tooltip = {
-            RichTooltip(insideMargin = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    InstrumentTooltipAction(Icons.Rounded.ContentCopy, stringResource(R.string.ui_copy_4edd1d)) {
-                        @Suppress("DEPRECATION")
-                        clipboardManager.setText(AnnotatedString(message.content))
-                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                        tooltipState.dismiss()
-                    }
-                    InstrumentTooltipAction(Icons.Rounded.Edit, stringResource(R.string.ui_edit_a7f814)) {
-                        tooltipState.dismiss()
-                        onEdit()
-                    }
-                    InstrumentTooltipAction(Icons.Rounded.Delete, stringResource(R.string.ui_delete_3755f5)) {
-                        tooltipState.dismiss()
-                        onDelete()
-                    }
-                }
-            }
-        },
-        state = tooltipState,
-        focusable = true,
-        enableUserInput = actionsEnabled,
-    ) {
-        Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = ordinal,
-                        style = MonoMetaStyle.copy(fontWeight = FontWeight.Bold),
-                        color = if (isEditing) palette.accent else palette.textPrimary,
-                    )
-                    Text(
-                        text = if (isEditing) "OPERATOR · EDITING" else "OPERATOR",
-                        style = MonoMetaStyle,
-                        color = if (isEditing) palette.accent else palette.textMuted,
-                    )
-                }
-                if (message.isEdited) {
-                    Text(
-                        text = "EDITED",
-                        style = MonoMetaStyle,
-                        color = palette.textMuted,
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .drawBehind {
-                        val strokePx = 2.dp.toPx()
-                        drawLine(
-                            color = guideColor,
-                            start = Offset(strokePx / 2f, 2.dp.toPx()),
-                            end = Offset(strokePx / 2f, size.height - 2.dp.toPx()),
-                            strokeWidth = strokePx,
-                        )
-                    }
-                    .padding(start = 16.dp),
-            ) {
-                if (message.images.isNotEmpty()) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    ) {
-                        message.images.forEach { dataUrl ->
-                            val bitmap = rememberDataUrlBitmap(dataUrl)
-                            if (bitmap != null) {
-                                Image(
-                                    bitmap = bitmap,
-                                    contentDescription = stringResource(R.string.chat_image_attachment),
-                                    modifier = Modifier
-                                        .size(88.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .border(0.5.dp, palette.lineStrong, RoundedCornerShape(10.dp)),
-                                    contentScale = ContentScale.Crop,
-                                )
-                            }
-                        }
-                    }
-                }
-                if (visiblePrompt.references.isNotEmpty()) {
-                    SentFileReferenceFlow(
-                        references = visiblePrompt.references,
-                        modifier = Modifier.padding(
-                            bottom = if (visiblePrompt.request.isNotBlank()) 8.dp else 0.dp,
-                        ),
-                    )
-                }
-                if (visiblePrompt.request.isNotBlank()) {
-                    SelectionContainer {
-                        Text(
-                            text = visiblePrompt.request,
-                            style = MiuixTheme.textStyles.body1.copy(
-                                fontWeight = FontWeight.Medium,
-                                lineHeight = 23.sp,
-                            ),
-                            color = palette.textPrimary,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun InstrumentAgentEntry(
-    turnIndex: Int,
-    agentLabel: String,
-    message: AgentMessageUi,
-    retainedStreamingState: StreamingMarkdownState?,
-    showCopyAction: Boolean,
-    showMessageActions: Boolean,
-    messageActionsEnabled: Boolean,
-    onDelete: () -> Unit,
-    onRegenerate: () -> Unit,
-    onEdit: () -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalInstrumentPalette.current
-    @Suppress("DEPRECATION")
-    val clipboardManager = LocalClipboardManager.current
-    val haptic = LocalHapticFeedback.current
-    var copied by remember(message.id) { mutableStateOf(false) }
-
-    val keepStreamingMarkdown = remember(message.id) { message.isStreaming }
-    DisposableEffect(retainedStreamingState) {
-        retainedStreamingState?.attachContent()
-        onDispose { retainedStreamingState?.detachContent() }
-    }
-    var streamingRevealComplete by remember(message.id) {
-        mutableStateOf(!keepStreamingMarkdown)
-    }
-    val streamingState = if (keepStreamingMarkdown) {
-        retainedStreamingState ?: remember(message.id) { StreamingMarkdownState() }
-    } else {
-        null
-    }
-    val completedDocument = (streamingState ?: retainedStreamingState)
-        ?.snapshot?.completedDocumentFor(message.content)
-    val revealComplete = streamingRevealComplete && !message.isStreaming &&
-        (streamingState == null || completedDocument != null)
-
-    LaunchedEffect(retainedStreamingState, revealComplete, message.content) {
-        retainedStreamingState?.revealedContent = message.content.takeIf { revealComplete }
-    }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1_400)
-            copied = false
-        }
-    }
-
-    val usageBadge = remember(message.isStreaming, message.usage, message.elapsedMs) {
-        if (message.isStreaming) {
-            "STREAMING"
-        } else {
-            val tokens = message.usage?.outputTokens
-            val elapsedMs = message.elapsedMs
-            if (tokens != null && elapsedMs != null && elapsedMs > 0L) {
-                val sec = elapsedMs / 1000.0
-                val tps = message.usage?.tokensPerSecond ?: if (sec > 0) tokens / sec else 0.0
-                "$tokens TOK · ${"%.1f".format(tps)} T/S"
-            } else {
-                null
-            }
-        }
-    }
-
-    val ordinal = remember(turnIndex) { turnIndex.toString().padStart(2, '0') }
-    val character = LocalRoleplayChat.current
-    val roomSpeaker = remember(message.content) {
-        io.gatta.core.agent.subagent.AgentRoomSpeakerCodec.parseHeader(message.content)
-    }
-    val speakerAccent = remember(roomSpeaker, palette.accent, palette.ok) {
-        when (roomSpeaker?.slotIndex) {
-            1 -> Color(0xFF38BDF8)
-            2 -> palette.ok
-            3 -> Color(0xFFF5A524)
-            4 -> Color(0xFFC084FC)
-            else -> palette.accent
-        }
-    }
-    val displayLabel = roomSpeaker?.displayBadge ?: (character?.characterName ?: agentLabel).uppercase()
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = ordinal,
-                    style = MonoMetaStyle.copy(fontWeight = FontWeight.Bold),
-                    color = palette.accent,
-                )
-                Text(
-                    text = displayLabel,
-                    style = MonoMetaStyle.copy(
-                        fontWeight = if (roomSpeaker != null) FontWeight.Bold else FontWeight.Normal,
-                    ),
-                    color = if (roomSpeaker != null) speakerAccent else palette.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 210.dp),
-                )
-            }
-            if (usageBadge != null) {
-                Text(
-                    text = usageBadge,
-                    style = MonoMetaStyle,
-                    color = if (message.isStreaming) palette.accent else palette.textMuted,
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    val strokePx = 1.dp.toPx()
-                    drawLine(
-                        color = palette.lineSubtle,
-                        start = Offset(strokePx / 2f, 2.dp.toPx()),
-                        end = Offset(strokePx / 2f, size.height - 2.dp.toPx()),
-                        strokeWidth = strokePx,
-                    )
-                }
-                .padding(start = 16.dp),
-        ) {
-            when {
-                message.content.isBlank() && message.isStreaming -> {
-                    InstrumentHairlineSweep(
-                        active = true,
-                        modifier = Modifier
-                            .fillMaxWidth(0.45f)
-                            .padding(vertical = 8.dp),
-                    )
-                }
-                streamingState != null && !revealComplete -> {
-                    StreamingMarkdown(
-                        state = streamingState,
-                        content = message.content,
-                        isStreaming = message.isStreaming,
-                        tone = MarkdownTone.Answer,
-                        onRevealCompleteChange = { streamingRevealComplete = it },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                message.renderMarkdown -> {
-                    SelectionContainer {
-                        StaticMarkdown(
-                            content = message.content,
-                            tone = MarkdownTone.Answer,
-                            parsed = completedDocument,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-                else -> {
-                    SelectionContainer {
-                        Text(
-                            text = message.content,
-                            style = MiuixTheme.textStyles.body1.copy(lineHeight = 24.sp),
-                            color = palette.textPrimary,
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = showCopyAction && !message.isStreaming && message.content.isNotBlank() && revealComplete,
-                enter = fadeIn(tween(160)) + expandVertically(tween(160)),
-                exit = fadeOut(tween(120)) + shrinkVertically(tween(120)),
-            ) {
-                Row(
-                    modifier = Modifier.padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    InstrumentActionButton(
-                        icon = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = stringResource(if (copied) R.string.copy_copied else R.string.copy_answer),
-                        tint = if (copied) palette.ok else palette.textMuted,
-                        onClick = {
-                            @Suppress("DEPRECATION")
-                            clipboardManager.setText(AnnotatedString(message.content))
-                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                            copied = true
-                        },
-                    )
-                    SpeechReadAloudButton(message.id, message.content)
-                    if (showMessageActions) {
-                        if (message.characterEditable) {
-                            InstrumentActionButton(
-                                icon = Icons.Rounded.Edit,
-                                contentDescription = stringResource(R.string.chat_edit_character_reply),
-                                enabled = messageActionsEnabled,
-                                onClick = onEdit,
-                            )
-                        }
-                        InstrumentActionButton(
-                            icon = Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.ui_regenerate_reply_84a7d9),
-                            enabled = messageActionsEnabled,
-                            onClick = onRegenerate,
-                        )
-                        InstrumentActionButton(
-                            icon = Icons.Rounded.Delete,
-                            contentDescription = stringResource(R.string.ui_delete_this_conversation_3f351b),
-                            enabled = messageActionsEnabled,
-                            onClick = onDelete,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-// =============================================================================
-// 5. 精密执行磁带（思考披露磁带 + 工具终端磁带 + 1.5px 扫描发丝线）
-// =============================================================================
-
-@Composable
-internal fun InstrumentHairlineSweep(
-    active: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalInstrumentPalette.current
-    if (!active) return
-    val transition = rememberInfiniteTransition(label = "hairline_sweep")
-    val progress by transition.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1650, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "sweep_progress",
-    )
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(2.dp)
-            .clipToBounds()
-            .background(palette.accentSoft),
-    ) {
-        val barWidth = size.width * 0.36f
-        val startX = progress * size.width - barWidth / 2f
-        drawRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(Color.Transparent, palette.accent, Color.Transparent),
-                startX = startX,
-                endX = startX + barWidth,
-            ),
-            topLeft = Offset(startX, 0f),
-            size = Size(barWidth, size.height),
-        )
-    }
-}
-
-@Composable
-internal fun InstrumentThinkingTape(
-    message: ThinkingMessageUi,
-    retainedStreamingState: StreamingMarkdownState?,
-    modifier: Modifier = Modifier,
-    compact: Boolean = false,
-) {
-    val palette = LocalInstrumentPalette.current
-    var manualExpanded by rememberSaveable(message.id) { mutableStateOf<Boolean?>(null) }
-    val expanded = manualExpanded ?: message.isStreaming
-    val tailCapped = manualExpanded == null && message.isStreaming
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
-        animationSpec = tween(200),
-        label = "think_chevron",
-    )
-
-    val containerModifier = if (compact) {
-        modifier.fillMaxWidth()
-    } else {
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.surface)
-            .border(
-                width = 0.75.dp,
-                color = if (message.isStreaming) palette.accent.copy(alpha = 0.65f) else palette.lineSubtle,
-                shape = RoundedCornerShape(14.dp),
-            )
-    }
-
-    Column(modifier = containerModifier) {
-        if (!compact) {
-            InstrumentHairlineSweep(active = message.isStreaming)
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { manualExpanded = (tailCapped && expanded) || !expanded }
-                .padding(
-                    horizontal = if (compact) 4.dp else 12.dp,
-                    vertical = if (compact) 6.dp else 9.dp,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (message.isStreaming) palette.accent else palette.code)
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = "THINK",
-                        style = MonoMetaStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                        color = if (message.isStreaming) Color.White else palette.textSecondary,
-                    )
-                }
-                Text(
-                    text = if (message.isStreaming) {
-                        stringResource(R.string.chat_thinking_streaming)
-                    } else {
-                        val sec = message.elapsedSeconds
-                        if (sec != null && sec > 0) {
-                            stringResource(R.string.chat_thinking_elapsed, sec)
-                        } else {
-                            stringResource(R.string.chat_thinking_done)
-                        }
-                    },
-                    style = MonoLabelStyle,
-                    color = if (message.isStreaming) palette.textPrimary else palette.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = palette.textMuted,
-                modifier = Modifier
-                    .size(15.dp)
-                    .graphicsLayer { rotationZ = chevronRotation },
-            )
-        }
-
-        AnimatedVisibility(
-            visible = expanded && message.content.isNotBlank(),
-            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (tailCapped) Modifier.heightIn(max = 132.dp).clipToBounds() else Modifier)
-                    .background(if (compact) Color.Transparent else palette.code)
-                    .padding(
-                        horizontal = if (compact) 4.dp else 12.dp,
-                        vertical = if (compact) 6.dp else 10.dp,
-                    ),
-            ) {
-                val state = retainedStreamingState
-                if (state != null && message.isStreaming) {
-                    StreamingMarkdown(
-                        state = state,
-                        content = message.content,
-                        isStreaming = true,
-                        tone = MarkdownTone.Thinking,
-                    )
-                } else {
-                    StaticMarkdown(
-                        content = message.content,
-                        tone = MarkdownTone.Thinking,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun InstrumentToolTape(
-    badge: String,
-    commandPreview: String,
-    statusLabel: String,
-    isRunning: Boolean,
-    isSuccess: Boolean,
-    outputDetail: String?,
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalInstrumentPalette.current
-    var expanded by rememberSaveable(badge, commandPreview) { mutableStateOf(false) }
-    val rotation by animateFloatAsState(if (expanded) 90f else 0f, tween(200), label = "tool_chevron")
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.surface)
-            .border(
-                width = 0.75.dp,
-                color = if (isRunning) palette.accent else palette.lineSubtle,
-                shape = RoundedCornerShape(14.dp),
-            ),
-    ) {
-        InstrumentHairlineSweep(active = isRunning)
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = !outputDetail.isNullOrBlank()) { expanded = !expanded }
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(if (isRunning) palette.accent else palette.code)
-                    .border(0.5.dp, palette.lineSubtle, RoundedCornerShape(4.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    text = badge.uppercase(),
-                    style = MonoMetaStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                    color = if (isRunning) Color.White else palette.textPrimary,
-                )
-            }
-            Text(
-                text = commandPreview,
-                style = MonoLabelStyle,
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = statusLabel,
-                style = MonoMetaStyle.copy(fontWeight = FontWeight.SemiBold),
-                color = when {
-                    isRunning -> palette.accent
-                    isSuccess -> palette.ok
-                    else -> palette.textMuted
-                },
-            )
-            if (!outputDetail.isNullOrBlank()) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = palette.textMuted,
-                    modifier = Modifier
-                        .size(14.dp)
-                        .graphicsLayer { rotationZ = rotation },
-                )
-            }
-        }
-
-        AnimatedVisibility(visible = expanded && !outputDetail.isNullOrBlank()) {
-            SelectionContainer {
-                Text(
-                    text = outputDetail.orEmpty(),
-                    style = MonoLabelStyle.copy(fontSize = 11.sp, lineHeight = 17.sp),
-                    color = palette.textSecondary,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(palette.code)
-                        .padding(12.dp),
-                )
-            }
-        }
-    }
-}
-
-// =============================================================================
-// 6. 独创交互：按住 0.6s 物理授权门控（可直接用于 Root / 高危命令确认）
-// =============================================================================
-
-@Composable
-internal fun InstrumentHoldToAuthorizeGate(
-    title: String,
-    subtitle: String,
-    onAuthorize: () -> Unit,
-    onReject: () -> Unit,
-    modifier: Modifier = Modifier,
-    holdDurationMs: Long = 600L,
-) {
-    val palette = LocalInstrumentPalette.current
-    val haptic = LocalHapticFeedback.current
-    var progress by remember { mutableFloatStateOf(0f) }
-    var holding by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.code)
-            .border(0.75.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title.uppercase(),
-                style = MonoMetaStyle.copy(fontWeight = FontWeight.Bold),
-                color = palette.accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MonoLabelStyle,
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .border(0.75.dp, palette.lineStrong, RoundedCornerShape(10.dp))
-                .clickable {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onReject()
-                }
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.chat_auth_gate_reject),
-                style = MonoLabelStyle,
-                color = palette.textSecondary,
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(palette.accentSoft)
-                .border(0.9.dp, palette.accent, RoundedCornerShape(10.dp))
-                .pointerInput(holdDurationMs) {
-                    coroutineScope {
-                        while (true) {
-                            awaitPointerEventScope {
-                                awaitFirstDown(requireUnconsumed = false)
-                            }
-                            holding = true
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val holdJob = launch {
-                                val start = System.nanoTime()
-                                while (progress < 1f) {
-                                    val elapsedMs = (System.nanoTime() - start) / 1_000_000f
-                                    progress = (elapsedMs / holdDurationMs).coerceIn(0f, 1f)
-                                    if (progress >= 1f) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                        onAuthorize()
-                                        break
-                                    }
-                                    delay(16L)
-                                }
-                            }
-                            awaitPointerEventScope {
-                                waitForUpOrCancellation()
-                            }
-                            holdJob.cancel()
-                            holding = false
-                            if (progress < 1f) progress = 0f
-                        }
-                    }
-                }
-                .padding(start = 8.dp, end = 11.dp, top = 7.dp, bottom = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Canvas(modifier = Modifier.size(16.dp)) {
-                val stroke = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
-                drawCircle(color = palette.textPrimary.copy(alpha = 0.2f), style = stroke)
-                drawArc(
-                    color = palette.accent,
-                    startAngle = -90f,
-                    sweepAngle = 360f * progress,
-                    useCenter = false,
-                    style = stroke,
-                )
-            }
-            Text(
-                text = if (holding) {
-                    stringResource(R.string.chat_auth_gate_holding)
-                } else {
-                    stringResource(R.string.chat_auth_gate_hold)
-                },
-                style = MonoLabelStyle.copy(fontWeight = FontWeight.SemiBold),
-                color = palette.textPrimary,
-            )
-        }
-    }
-}
-
-// =============================================================================
-// 7. 无缝接管 AgentWorkProcess：精密仪器折叠磁带时间线
-// =============================================================================
-
-@Composable
-internal fun InstrumentWorkProcess(
-    id: String,
-    messages: List<AgentChatMessageUi>,
-    assistantOverlay: Boolean = false,
-    onOpenBrowser: () -> Unit,
-    currentBrowserMessageId: String?,
-    retainedStreamingStates: Map<String, StreamingMarkdownState>,
-    modifier: Modifier = Modifier,
-    active: Boolean = false,
-) {
-    val palette = LocalInstrumentPalette.current
-    val running = messages.any { message ->
-        (message is ThinkingMessageUi && message.isStreaming) ||
-            (message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running)
-    }
-    val working = active || running
-    val steps = remember(messages) { messages.toWorkSteps() }
-    val summary = remember(messages) { messages.workSummary() }
-    var manualExpanded by rememberSaveable(id) { mutableStateOf<Boolean?>(null) }
-    val bodyVisible = manualExpanded ?: (active && !assistantOverlay)
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (bodyVisible) 90f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "instrument_work_chevron",
-    )
-
-    val runningTool = messages.lastOrNull { message ->
-        message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running
-    } as? ToolActivityMessageUi
-
-    val badgeText = when {
-        runningTool != null -> toolDomainBadge(runningTool.toolName, runningTool.command)
-        working -> "TRACE"
-        summary.failedCount > 0 -> "WARN"
-        else -> "TRACE"
-    }
-    val headerText = when {
-        runningTool != null -> runningTool.argumentsSummary.ifBlank { toolDisplayName(runningTool.toolName) }
-        working -> stringResource(R.string.work_analyzing)
-        else -> buildInstrumentWorkSummary(summary)
-    }
-    val totalToolDurationMs = remember(messages) {
-        messages.filterIsInstance<ToolActivityMessageUi>()
-            .mapNotNull { it.durationMs }
-            .takeIf { it.isNotEmpty() }
-            ?.sum()
-    }
-    val counterLabel = when {
-        working && summary.toolCount > 0 -> "STEP ${summary.toolCount}"
-        !working -> formatToolDuration(totalToolDurationMs).orEmpty()
-        else -> ""
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = if (assistantOverlay) 16.dp else 20.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(palette.surface)
-            .border(
-                width = 0.75.dp,
-                color = when {
-                    working -> palette.accent.copy(alpha = 0.72f)
-                    summary.failedCount > 0 -> palette.accent.copy(alpha = 0.45f)
-                    else -> palette.lineSubtle
-                },
-                shape = RoundedCornerShape(16.dp),
-            ),
-    ) {
-        InstrumentHairlineSweep(active = working)
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { manualExpanded = !bodyVisible }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(if (working) palette.accent else palette.code)
-                    .border(0.5.dp, palette.lineSubtle, RoundedCornerShape(4.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    text = badgeText,
-                    style = MonoMetaStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                    color = if (working) Color.White else palette.textSecondary,
-                )
-            }
-
-            Text(
-                text = headerText,
-                style = MonoLabelStyle,
-                color = if (working) palette.textPrimary else palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-
-            if (counterLabel.isNotEmpty()) {
-                Text(
-                    text = counterLabel,
-                    style = MonoMetaStyle.copy(fontSize = 9.5.sp),
-                    color = if (working) palette.accent else palette.textMuted,
-                )
-            }
-
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = stringResource(if (bodyVisible) R.string.work_collapse else R.string.work_expand),
-                tint = palette.textMuted,
-                modifier = Modifier
-                    .size(15.dp)
-                    .graphicsLayer { rotationZ = chevronRotation },
-            )
-        }
-
-        AnimatedVisibility(
-            visible = bodyVisible,
-            enter = fadeIn(tween(160)) + expandVertically(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            ),
-            exit = fadeOut(tween(120)) + shrinkVertically(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            ),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(palette.code)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                steps.forEachIndexed { index, step ->
-                    key(step.key) {
-                        InstrumentWorkStepRow(
-                            step = step,
-                            isLast = index == steps.lastIndex,
-                            onOpenBrowser = onOpenBrowser,
-                            currentBrowserMessageId = currentBrowserMessageId,
-                            retainedStreamingStates = retainedStreamingStates,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun buildInstrumentWorkSummary(summary: AgentWorkSummary): String {
-    val parts = buildList {
-        if (summary.thinkingCount > 0) {
-            add(pluralStringResource(R.plurals.work_summary_thinking, summary.thinkingCount, summary.thinkingCount))
-        }
-        if (summary.toolCount > 0) {
-            add(pluralStringResource(R.plurals.work_summary_tools, summary.toolCount, summary.toolCount))
-        }
-        if (summary.failedCount > 0) {
-            add(pluralStringResource(R.plurals.work_summary_failed, summary.failedCount, summary.failedCount))
-        }
-    }
-    return parts.joinToString(" · ").ifEmpty { stringResource(R.string.work_completed) }
-}
-
-@Composable
-private fun InstrumentWorkStepRow(
-    step: AgentWorkStep,
-    isLast: Boolean,
-    onOpenBrowser: () -> Unit,
-    currentBrowserMessageId: String?,
-    retainedStreamingStates: Map<String, StreamingMarkdownState>,
-) {
-    val palette = LocalInstrumentPalette.current
-    val toneColor = when (step) {
-        is AgentWorkStep.ToolGroup -> when {
-            step.running -> palette.accent
-            step.failedCount > 0 -> StatusError
-            else -> palette.ok
-        }
-        is AgentWorkStep.Single -> when (val m = step.message) {
-            is ToolActivityMessageUi -> when (m.status) {
-                ToolActivityStatusUi.Running -> palette.accent
-                ToolActivityStatusUi.Failed -> StatusError
-                else -> palette.ok
-            }
-            is ThinkingMessageUi -> if (m.isStreaming) palette.accent else palette.textMuted
-            else -> palette.textMuted
-        }
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .drawBehind {
-                if (!isLast) {
-                    val x = 7.dp.toPx()
-                    drawLine(
-                        color = palette.lineSubtle,
-                        start = Offset(x, 16.dp.toPx()),
-                        end = Offset(x, size.height + 6.dp.toPx()),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                }
-            },
-        verticalAlignment = Alignment.Top,
-    ) {
-        Box(
-            modifier = Modifier
-                .padding(top = 11.dp)
-                .width(14.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(toneColor),
-            )
-        }
-        Spacer(Modifier.width(6.dp))
-        Box(modifier = Modifier.weight(1f)) {
-            when (step) {
-                is AgentWorkStep.ToolGroup -> ToolGroupRow(group = step, onOpenBrowser = onOpenBrowser)
-                is AgentWorkStep.Single -> when (val msg = step.message) {
-                    is ToolActivityMessageUi -> ToolActivityRow(
-                        message = msg,
-                        onOpenBrowser = onOpenBrowser,
-                        showBrowserShortcut = msg.id == currentBrowserMessageId,
-                    )
-                    is ThinkingMessageUi -> InstrumentThinkingTape(
-                        message = msg,
-                        retainedStreamingState = retainedStreamingStates[msg.id],
-                        modifier = Modifier.padding(horizontal = 0.dp),
-                        compact = true,
-                    )
-                    is ToolSummaryMessageUi -> ChatMessageItem(
-                        message = msg,
-                        onSuggestionClick = {},
-                        onRunTraceClick = {},
-                        onOpenBrowser = onOpenBrowser,
-                        showBrowserShortcut = false,
-                        compact = true,
-                    )
-                    else -> Unit
-                }
-            }
-        }
-    }
-}
 
 // =============================================================================
 // 8. 无缝接管 AgentGoalBar + AgentChatInputBar：真正双态合一雕塑指令坞
@@ -1541,21 +412,6 @@ internal fun InstrumentUnifiedChatDock(
     val isGroupChat = io.gatta.core.agent.subagent.AgentCollabStore.isGroupOrPending(conversationId)
     val groupMode = io.gatta.core.agent.subagent.AgentCollabStore.groupModeFor(conversationId)
 
-    LaunchedEffect(conversationId, isStreaming, goal.active) {
-        if (conversationId == null) return@LaunchedEffect
-        if (!goal.active || isStreaming) return@LaunchedEffect
-        if (goal.rounds >= AgentGoalStore.Goal.MAX_ROUNDS) {
-            AgentGoalStore.update(conversationId) { it.stop() }
-            return@LaunchedEffect
-        }
-        delay(1500L)
-        val latest = AgentGoalStore.get(conversationId)
-        if (!latest.active || isStreaming) return@LaunchedEffect
-        if (latest.rounds >= AgentGoalStore.Goal.MAX_ROUNDS) return@LaunchedEffect
-        AgentGoalStore.update(conversationId) { it.nextRound() }
-        onAdvanceGoal(buildInstrumentGoalPrompt(latest.text, latest.rounds + 1))
-    }
-
     val speechSettings by remember { SpeechSettingsRepository.settingsFlow() }.collectAsState(initial = null)
     val recognitionEnabled = speechSettings?.recognitionEnabled == true
     val dictation = rememberSpeechInput { recognized ->
@@ -1593,14 +449,16 @@ internal fun InstrumentUnifiedChatDock(
 
     val canSend = textFieldState.text.isNotBlank() ||
         pendingImages.isNotEmpty() || pendingFileReferences.isNotEmpty()
+    val wallpaperBackdrop = LocalWallpaperBackdrop.current
+    var inputFocused by remember { mutableStateOf(false) }
 
     val dockBorderColor by animateColorAsState(
         targetValue = when {
-            isGoalLoopMode || goal.active -> palette.accent
-            isStreaming -> palette.accent.copy(alpha = 0.72f)
-            else -> palette.lineStrong
+            isGoalLoopMode || goal.active -> palette.accent.copy(alpha = 0.7f)
+            inputFocused -> palette.lineStrong
+            else -> palette.lineSubtle
         },
-        animationSpec = tween(220),
+        animationSpec = tween(220, easing = InstrumentMotion.Emphasized),
         label = "unified_dock_border",
     )
 
@@ -1623,17 +481,22 @@ internal fun InstrumentUnifiedChatDock(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 suggestions.forEach { prompt ->
+                    val chipInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(palette.surface)
-                            .border(0.75.dp, palette.lineSubtle, CircleShape)
-                            .clickable { onQuickPrompt(prompt) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .pressScale(chipInteraction)
+                            .instrumentSurface(
+                                shape = CircleShape,
+                                elevation = InstrumentElevation.Raised,
+                            )
+                            .clickable(interactionSource = chipInteraction, indication = null) {
+                                onQuickPrompt(prompt)
+                            }
+                            .padding(horizontal = 13.dp, vertical = 7.dp),
                     ) {
                         Text(
                             text = prompt,
-                            style = MonoLabelStyle,
+                            style = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
                             color = palette.textSecondary,
                             maxLines = 1,
                         )
@@ -1700,15 +563,36 @@ internal fun InstrumentUnifiedChatDock(
             )
         }
 
+        val dockShape = RoundedCornerShape(26.dp)
+        val dockSurfaceModifier = if (wallpaperBackdrop != null) {
+            Modifier
+                .dropShadow(
+                    dockShape,
+                    Shadow(radius = 28.dp, color = palette.shadow, offset = DpOffset(0.dp, 10.dp), alpha = palette.shadowAlpha),
+                )
+                .textureBlur(
+                    backdrop = wallpaperBackdrop,
+                    shape = dockShape,
+                    blurRadius = 28f,
+                    colors = BlurColors(
+                        blendColors = listOf(BlendColorEntry(palette.dockBg)),
+                    ),
+                )
+                .border(0.75.dp, Brush.verticalGradient(listOf(palette.highlight, dockBorderColor)), dockShape)
+        } else {
+            Modifier.instrumentSurface(
+                shape = dockShape,
+                elevation = InstrumentElevation.Floating,
+                borderColor = dockBorderColor,
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .onGloballyPositioned { coordinates ->
                     inputContainerTopPx = coordinates.positionInWindow().y.roundToInt()
                 }
-                .clip(RoundedCornerShape(24.dp))
-                .background(palette.dockBg)
-                .border(1.dp, dockBorderColor, RoundedCornerShape(24.dp)),
+                .then(dockSurfaceModifier),
         ) {
             val showOledStrip = goal.text.isNotBlank()
             AnimatedVisibility(
@@ -1739,7 +623,8 @@ internal fun InstrumentUnifiedChatDock(
                         Text(
                             text = when {
                                 goal.text.isNotBlank() && goal.active ->
-                                    "LOOP R${goal.rounds.coerceAtLeast(1)} · ${goal.text}"
+                                    goal.statusText.takeIf { it.isNotBlank() }?.let { "$it · ${goal.text}" }
+                                        ?: "LOOP R${goal.rounds.coerceAtLeast(1)} · ${goal.text}"
                                 goal.text.isNotBlank() ->
                                     "HOLD · ${goal.text}"
                                 else ->
@@ -1765,31 +650,37 @@ internal fun InstrumentUnifiedChatDock(
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val cid = conversationId ?: return@clickable
                                         if (goal.active) {
-                                            AgentGoalStore.update(conversationId) { it.stop() }
+                                            io.gatta.core.agent.taskqueue.LongTaskOrchestrator.stopGoal(cid)
                                             if (isStreaming) onStop()
                                         } else {
-                                            val target = AgentGoalStore.get(conversationId).text
+                                            val target = AgentGoalStore.get(cid).text
                                             if (target.isNotBlank()) {
-                                                AgentGoalStore.update(conversationId) { it.start() }
-                                                onAdvanceGoal(buildInstrumentGoalPrompt(target, 1))
+                                                io.gatta.core.agent.taskqueue.LongTaskOrchestrator.startGoal(cid, target)
                                             }
                                         }
                                     }
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             )
-                            Text(
-                                text = "✕",
-                                style = MonoLabelStyle,
-                                color = palette.textMuted,
+                            Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        AgentGoalStore.clear(conversationId)
+                                        val cid = conversationId ?: return@clickable
+                                        io.gatta.core.agent.taskqueue.LongTaskOrchestrator.clearGoal(cid)
                                     }
-                                    .padding(horizontal = 5.dp, vertical = 2.dp),
-                            )
+                                    .padding(4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_close),
+                                    modifier = Modifier.size(12.dp),
+                                    tint = palette.textMuted,
+                                )
+                            }
                         } else if (isStreaming) {
                             Text(
                                 text = stringResource(R.string.chat_pause),
@@ -1920,7 +811,8 @@ internal fun InstrumentUnifiedChatDock(
                     state = textFieldState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .focusRequester(focusRequester),
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { inputFocused = it.isFocused },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                     textStyle = inputTextStyle.copy(color = palette.textPrimary),
                     cursorBrush = SolidColor(palette.accent),
@@ -2011,10 +903,7 @@ internal fun InstrumentUnifiedChatDock(
                         val submittedText = textFieldState.text.toString().trim()
                         textFieldState.clearText()
                         if (isGoalLoopMode && submittedText.isNotEmpty() && conversationId != null) {
-                            AgentGoalStore.update(conversationId) {
-                                it.copy(text = submittedText).start()
-                            }
-                            onAdvanceGoal(buildInstrumentGoalPrompt(submittedText, 1))
+                            io.gatta.core.agent.taskqueue.LongTaskOrchestrator.startGoal(conversationId, submittedText)
                         } else if (interrupt) {
                             onInterruptAndSubmit(submittedText)
                         } else {
@@ -2052,20 +941,32 @@ internal fun InstrumentUnifiedChatDock(
                 }
 
                 val showPrimaryStop = isStreaming && !showStreamingSend
+                val sendInteraction = remember { MutableInteractionSource() }
                 val primaryBtnBg by animateColorAsState(
                     targetValue = when {
                         showPrimaryStop -> palette.elevated
                         canSend -> palette.accent
                         else -> palette.surface
                     },
-                    animationSpec = tween(160),
+                    animationSpec = tween(160, easing = InstrumentMotion.Emphasized),
                     label = "instrument_send_bg",
                 )
+                val primaryBtnBrush = if (canSend && !showPrimaryStop) {
+                    Brush.verticalGradient(
+                        listOf(lerp(palette.accent, Color.White, 0.14f), palette.accent),
+                    )
+                } else {
+                    SolidColor(primaryBtnBg)
+                }
+                val btnSize = ChatInputActionIconSize + 4.dp
                 Box(
                     modifier = Modifier
                         .size(ChatInputActionSize)
+                        .pressScale(sendInteraction)
                         .clip(CircleShape)
                         .combinedClickable(
+                            interactionSource = sendInteraction,
+                            indication = null,
                             enabled = isStreaming || canSend,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -2086,14 +987,45 @@ internal fun InstrumentUnifiedChatDock(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
+                    if (showPrimaryStop) {
+                        val spinTransition = rememberInfiniteTransition(label = "stop_ring")
+                        val spinAngle by spinTransition.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 360f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(1100, easing = LinearEasing),
+                                repeatMode = RepeatMode.Restart,
+                            ),
+                            label = "stop_ring_angle",
+                        )
+                        Canvas(modifier = Modifier.size(btnSize + 6.dp)) {
+                            drawArc(
+                                color = palette.accent,
+                                startAngle = spinAngle,
+                                sweepAngle = 90f,
+                                useCenter = false,
+                                style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round),
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
-                            .size(ChatInputActionIconSize + 4.dp)
+                            .size(btnSize)
+                            .then(
+                                if (canSend && !showPrimaryStop) {
+                                    Modifier.dropShadow(
+                                        CircleShape,
+                                        Shadow(radius = 10.dp, color = palette.accent, alpha = 0.35f),
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .clip(CircleShape)
-                            .background(primaryBtnBg)
+                            .background(primaryBtnBrush)
                             .border(
                                 width = 0.75.dp,
-                                color = if (canSend && !showPrimaryStop) palette.accent else palette.lineStrong,
+                                color = if (canSend && !showPrimaryStop) palette.accent.copy(alpha = 0.6f) else palette.lineStrong,
                                 shape = CircleShape,
                             ),
                         contentAlignment = Alignment.Center,
@@ -2251,20 +1183,6 @@ private fun InstrumentPendingImageStrip(
     }
 }
 
-private fun buildInstrumentGoalPrompt(goal: String, round: Int): String = buildString {
-    append(AppStrings.get(R.string.icr_000)).append(goal).append("\n\n")
-    append(AppStrings.get(R.string.icr_001)).append(round).append(AppStrings.get(R.string.icr_002))
-    append(AppStrings.get(R.string.icr_003))
-    append(AppStrings.get(R.string.icr_004))
-    append(AppStrings.get(R.string.icr_005))
-    append(AppStrings.get(R.string.icr_006))
-    append(AppStrings.get(R.string.icr_007))
-    append(AppStrings.get(R.string.icr_008))
-    append(AppStrings.get(R.string.icr_009))
-    append(AppStrings.get(R.string.icr_010))
-    append(AppStrings.get(R.string.icr_011))
-}
-
 // =============================================================================
 // 9. 内部轻量操作按钮与模式拨片
 // =============================================================================
@@ -2277,33 +1195,38 @@ private fun ModePillTab(
     onClick: () -> Unit,
 ) {
     val palette = LocalInstrumentPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
     val bg by animateColorAsState(
         targetValue = when {
             selected && accentSelected -> palette.accent
             selected -> palette.elevated
             else -> Color.Transparent
         },
-        animationSpec = tween(160),
+        animationSpec = InstrumentMotion.soft(),
         label = "mode_pill_bg",
     )
     Text(
         text = label,
-        style = MonoMetaStyle.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+        style = TextStyle(
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        ),
         color = when {
             selected && accentSelected -> Color.White
             selected -> palette.textPrimary
             else -> palette.textSecondary
         },
         modifier = Modifier
+            .pressScale(interactionSource)
             .clip(CircleShape)
             .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 4.dp),
     )
 }
 
 @Composable
-private fun InstrumentActionButton(
+internal fun InstrumentActionButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
@@ -2331,7 +1254,7 @@ private fun InstrumentActionButton(
 }
 
 @Composable
-private fun InstrumentTooltipAction(
+internal fun InstrumentTooltipAction(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,

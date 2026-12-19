@@ -90,20 +90,32 @@ internal class AgentToolResultPages {
         private const val MAX_STORED_CHARS = 1_048_576L
         private val pageableTools = setOf(
             "web_search", "fetch_url", "list_directory", "glob_files", "grep_files",
-            // 电脑端大回执（目录/日志/命令输出/文件读取）同样分层，避免一次塞爆上下文。
-            "pc_act", "pc_file",
+            "read_file", "onion_fetch", "subagent_task_result", "exec",
+            // 电脑端与终端大回执（目录/日志/命令输出/文件读取）同样分层，避免一次塞爆上下文。
+            "pc_act", "pc_file", "pc_glob", "pc_grep", "pc_read", "pc_exec", "terminal",
         )
-        private val PAGEABLE_PC_ACT_ACTIONS = setOf("read_text", "grep", "ls", "exec", "bg_wait", "log")
+        private val PAGEABLE_PC_ACT_ACTIONS = setOf("read_text", "read_many", "grep", "outline", "verify", "ls", "glob", "exec", "bg_wait", "log", "pty_read", "pty_list")
+        private val PAGEABLE_TERMINAL_ACTIONS = setOf("", "exec", "read")
 
-        /** 精细判断：pc_act 仅特定 action、pc_file 仅 read 需要分页；其余工具按集合判断。 */
+        /** 精细判断：pc_act / terminal 仅特定 action、pc_file 仅 read 需要分页；其余工具按集合判断。 */
         fun isPageableToolCall(toolName: String, arguments: JSONObject?): Boolean {
             if (toolName == "pc_act") {
                 val action = arguments?.optString("action", "")?.trim()?.lowercase().orEmpty()
+                if (action == "git") {
+                    val inner = arguments?.optJSONObject("args") ?: arguments
+                    val gitAction = inner?.optString("git_action")?.ifBlank { inner.optString("sub_action") }
+                        ?.trim()?.lowercase().orEmpty().ifEmpty { "status" }
+                    return gitAction in setOf("status", "diff", "log", "checkpoint_diff")
+                }
                 return action in PAGEABLE_PC_ACT_ACTIONS
             }
             if (toolName == "pc_file") {
                 val op = arguments?.optString("op", "")?.trim()?.lowercase().orEmpty()
                 return op == "read"
+            }
+            if (toolName == "terminal") {
+                val action = arguments?.optString("action", "")?.trim()?.lowercase().orEmpty()
+                return action in PAGEABLE_TERMINAL_ACTIONS
             }
             return toolName in pageableTools
         }

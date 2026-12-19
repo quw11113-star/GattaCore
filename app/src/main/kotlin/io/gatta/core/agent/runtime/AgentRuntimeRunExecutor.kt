@@ -3,49 +3,32 @@ package io.gatta.core.agent.runtime
 import android.content.Context
 import io.gatta.core.agent.accessibility.AgentAccessibilityKeeper
 import io.gatta.core.agent.browser.BrowserSessionRegistry
+import io.gatta.core.agent.memory.ConversationMemoryPins
 import io.gatta.core.agent.model.AgentConversationCodec
-import io.gatta.core.agent.prompt.PromptPreprocessChain
-import io.gatta.core.agent.tool.AgentConversationToolCatalog
-import io.gatta.core.agent.tool.ConversationHistoryTool
-import io.gatta.core.data.db.GattaDatabase
 import io.gatta.core.agent.model.AgentModelClient
 import io.gatta.core.agent.model.AgentModelExecutionException
 import io.gatta.core.agent.model.AgentModelFailure
-import io.gatta.core.agent.model.AgentHttpClient
-import io.gatta.core.agent.memory.AgentMemoryContext
-import io.gatta.core.agent.memory.AgentMemoryContextBuilder
-import io.gatta.core.agent.memory.ConversationMemoryPins
+import io.gatta.core.agent.overlay.AgentOverlayVisibilityPolicy
+import io.gatta.core.agent.prompt.PromptPreprocessChain
 import io.gatta.core.agent.roleplay.CharacterMemoryTools
 import io.gatta.core.agent.roleplay.RoleplayRunContext
-import io.gatta.core.agent.subagent.AgentSubagentToolCatalog
-import io.gatta.core.agent.subagent.SubagentExecutor
-import io.gatta.core.agent.subagent.SubagentExecutionEnvironment
 import io.gatta.core.agent.subagent.BoundSubagentExecutionEnvironmentFactory
 import io.gatta.core.agent.subagent.BorrowedSubagentToolExecutorFactory
 import io.gatta.core.agent.subagent.ParentBoundSubagentRunScope
-import io.gatta.core.agent.subagent.SubagentTaskResultTools
-import io.gatta.core.agent.mcp.McpRunSnapshot
-import io.gatta.core.agent.mcp.McpToolExecutor
-import io.gatta.core.agent.mcp.RoutingToolExecutor
-import io.gatta.core.agent.overlay.AgentOverlayVisibilityPolicy
-import io.gatta.core.agent.skill.SkillCompatibilityChecker
-import io.gatta.core.agent.skill.SkillContext
-import io.gatta.core.agent.skill.SkillRuntime
-import io.gatta.core.agent.skill.SkillScopeStore
-import io.gatta.core.agent.skill.PublicGitHubSkillSource
-import io.gatta.core.agent.tool.AgentLocalTools
-import io.gatta.core.agent.tool.AgentToolRequirements
+import io.gatta.core.agent.subagent.SubagentExecutionEnvironment
+import io.gatta.core.agent.subagent.SubagentExecutor
 import io.gatta.core.agent.tool.AgentToolCapabilities
+import io.gatta.core.agent.tool.AgentToolRequirements
+import io.gatta.core.agent.tool.ConversationHistoryTool
 import io.gatta.core.agent.tool.PendingSkillConflictCapabilityParser
 import io.gatta.core.agent.tool.ToolExecutionDecision
 import io.gatta.core.agent.voice.GattaAssistantOverlayService
 import io.gatta.core.core.AndroidAgentLogger
 import io.gatta.core.core.safeLogType
+import io.gatta.core.data.db.GattaDatabase
 import io.gatta.core.data.repository.AgentMemoryRepository
 import io.gatta.core.data.repository.RuntimeConfigRepository
 import kotlinx.coroutines.runBlocking
-import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * 单次 Runtime run 的阻塞执行器。
@@ -103,15 +86,7 @@ internal class AgentRuntimeRunExecutor(
                     GattaAssistantOverlayService.dismissForForegroundOperation(appContext)
                 },
             )
-            val skillIndexService = SkillRuntime.createIndexService(appContext)
-            val skillLoader = SkillRuntime.createLoader(appContext)
-            val skillResourceReader = SkillRuntime.createResourceReader(appContext)
-            val skillPackageInstaller = SkillRuntime.createPackageInstaller(appContext)
-            val githubSkillSource = PublicGitHubSkillSource(
-                cacheRoot = appContext.cacheDir,
-                baseClient = AgentHttpClient.client,
-            )
-            // 会话 id 先解析出来：技能的按会话开关要拿它去查。
+            // 会话 id 先解析出来：技能与记忆的按会话开关要拿它去查。
             val uiPayload = request.handoff
                 ?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
                 ?.let { AgentUiHandoffPayload.from(it.payload) }
@@ -119,13 +94,17 @@ internal class AgentRuntimeRunExecutor(
                 ?.takeIf { it.isNotBlank() }
             memoryConversationId = conversationId
 
-            val skillContext = SkillContext(
-                installedSkills = skillIndexService.listInstalledSkills()
-                    .filter { SkillCompatibilityChecker.evaluate(it).available }
-                    // 本会话划掉的技能从这里就不进上下文，模型也就不会去 load 它。
-                    .filter { SkillScopeStore.isEnabled(appContext, conversationId, it.id) },
+            val assembledContext = AgentToolEnvironmentFactory.assembleContext(
+                context = appContext,
+                conversationId = conversationId,
+                contextWindow = contextWindow,
+                logPrefix = "agent",
             )
-            val memoryEnabled = runBlocking { AgentMemoryRepository.isEnabled() }
+            val skillContext = assembledContext.skillContext
+            val memoryEnabled = assembledContext.memoryEnabled
+            val memoryContext = assembledContext.memoryContext
+            val mcpTools = assembledContext.mcpTools
+
             val roleplayContext = conversationId?.let { id ->
                 runBlocking { RoleplayRunContext.resolve(appContext, id, contextWindow, memoryEnabled) }
             }
@@ -141,22 +120,6 @@ internal class AgentRuntimeRunExecutor(
                 CharacterMemoryTools(appContext, roleplay.characterId) {
                     runBlocking { AgentMemoryRepository.isEnabled() }
                 }
-            }
-            val memoryContext = if (memoryEnabled) {
-                runCatching {
-                    ConversationMemoryPins.contextFor(
-                        conversationId = conversationId,
-                        snapshot = AgentMemoryRepository.snapshot(),
-                        contextWindow = request.config.contextWindow,
-                    )
-                }.getOrElse { throwable ->
-                    AndroidAgentLogger.warnThrottled("agent_memory_context_failed") {
-                        "Agent memory context unavailable: type=${throwable.safeLogType()}"
-                    }
-                    AgentMemoryContextBuilder.empty(request.config.contextWindow)
-                }
-            } else {
-                AgentMemoryContext.DISABLED
             }
             if (request.config.terminalTools) {
                 // 启动探测由 App 拥有；模型首轮等待其结果，避免把检测中的授权当成普通设备。
@@ -175,15 +138,6 @@ internal class AgentRuntimeRunExecutor(
                 }
             }
             val pendingSkillConflict = PendingSkillConflictCapabilityParser.parse(request.history)
-            val mcpSnapshot = runBlocking {
-                runCatching { McpRunSnapshot.load() }.getOrElse { throwable ->
-                    AndroidAgentLogger.warnThrottled("agent_mcp_snapshot_failed") {
-                        "MCP tool snapshot unavailable: type=${throwable.safeLogType()}"
-                    }
-                    McpRunSnapshot.EMPTY
-                }
-            }
-            val mcpTools = JSONArray().also(mcpSnapshot::appendModelTools)
             val browserKey = AgentConversationIdentity.fromHandoff(request.handoff, request.runId)
             browserBinding = BrowserSessionRegistry.acquireRun(browserKey, request.runId)
             guiRun = guiControl.openRun(request.runId, runController) { status ->
@@ -192,56 +146,36 @@ internal class AgentRuntimeRunExecutor(
                     entrySurfaceGuard, checkpointRecorder,
                 )
             }
-            val executor = AgentLocalTools(
+            val assembledTools = AgentToolEnvironmentFactory.createToolExecutor(
                 context = appContext,
-                logger = AndroidAgentLogger,
+                assembled = assembledContext,
+                permissionsProvider = currentPermissions,
                 browserRunId = request.runId,
                 browserSession = BrowserSessionRegistry.get(browserKey),
-                guiControl = guiRun,
-                browserToolsEnabled = {
-                    request.config.browserTools && currentPermissions().browserTools
-                },
-                terminalToolsEnabled = {
-                    request.config.terminalTools && currentPermissions().terminalTools
-                },
-                deviceDirectToolsEnabled = {
-                    request.config.deviceDirectTools && currentPermissions().deviceDirectTools
-                },
-                deviceSensitiveReadToolsEnabled = {
-                    request.config.deviceSensitiveReadTools &&
-                        currentPermissions().deviceSensitiveReadTools
-                },
-                deviceSensitiveActionToolsEnabled = {
-                    request.config.deviceSensitiveActionTools &&
-                        currentPermissions().deviceSensitiveActionTools
-                },
-                memoryToolsEnabled = {
-                    runBlocking { AgentMemoryRepository.isEnabled() }
-                },
                 memoryWritable = roleplayContext == null,
-                screenshotExcludedPackages = {
-                    entrySurfaceGuard?.consumeScreenshotExcludedPackages().orEmpty()
+                browserToolsAllowed = { request.config.browserTools && currentPermissions().browserTools },
+                terminalToolsAllowed = { request.config.terminalTools && currentPermissions().terminalTools },
+                deviceDirectToolsAllowed = { request.config.deviceDirectTools && currentPermissions().deviceDirectTools },
+                deviceSensitiveReadToolsAllowed = {
+                    request.config.deviceSensitiveReadTools && currentPermissions().deviceSensitiveReadTools
                 },
+                deviceSensitiveActionToolsAllowed = {
+                    request.config.deviceSensitiveActionTools && currentPermissions().deviceSensitiveActionTools
+                },
+                guiControl = guiRun,
+                runController = runController,
+                screenshotExcludedPackages = { entrySurfaceGuard?.consumeScreenshotExcludedPackages().orEmpty() },
                 beforeToolExecution = { toolName ->
-                    val requiresAccessibility =
-                        AgentToolRequirements.requiresAccessibility(toolName)
-                    if (
-                        !requiresAccessibility &&
-                        !AgentOverlayVisibilityPolicy.requiresEntrySurfaceDismissal(toolName)
-                    ) {
+                    val requiresAccessibility = AgentToolRequirements.requiresAccessibility(toolName)
+                    if (!requiresAccessibility && !AgentOverlayVisibilityPolicy.requiresEntrySurfaceDismissal(toolName)) {
                         ToolExecutionDecision.Allow
                     } else {
                         val accessibility = if (requiresAccessibility) {
                             AgentAccessibilityKeeper.ensureEnabledForGuiOperation(appContext)
-                        } else {
-                            null
-                        }
+                        } else null
                         when {
                             accessibility != null && !accessibility.available ->
-                                ToolExecutionDecision.Reject(
-                                    code = accessibility.code,
-                                    message = accessibility.message,
-                                )
+                                ToolExecutionDecision.Reject(accessibility.code, accessibility.message)
                             entrySurfaceGuard?.dismissOnce() == false ->
                                 ToolExecutionDecision.Reject(
                                     code = "ENTRY_SURFACE_NOT_READY",
@@ -251,28 +185,36 @@ internal class AgentRuntimeRunExecutor(
                         }
                     }
                 },
-                skillIndexService = skillIndexService,
-                skillLoader = skillLoader,
-                skillResourceReader = skillResourceReader,
-                githubSkillSource = githubSkillSource,
-                skillPackageInstaller = skillPackageInstaller,
-                runAvailableSkillIds = skillContext.installedSkills.mapTo(mutableSetOf()) { it.id },
                 pendingSkillConflict = pendingSkillConflict,
             )
-            val routingExecutor = RoutingToolExecutor(
-                local = executor,
-                mcp = McpToolExecutor(mcpSnapshot),
-            )
+            val executor = assembledTools.localTools
+            val routingExecutor = assembledTools.routingExecutor
             toolExecutor = routingExecutor
             toolsBinding = runController.register(routingExecutor::close)
             timing.preparationFinished(skillContext.installedSkills.size)
+            val parentConversationId = conversationId?.let { id ->
+                runCatching { runBlocking { GattaDatabase.get(appContext).conversationDao().parentConversationId(id) } }.getOrNull()
+            }
+            val currentHandoffDepth = conversationId?.let { id ->
+                runCatching { runBlocking { GattaDatabase.get(appContext).conversationDao().handoffDepth(id) } }.getOrNull()
+            } ?: 0
             val historyTool = conversationId?.let { id ->
-                ConversationHistoryTool {
-                    val checkpoint = runBlocking { GattaDatabase.get(appContext).conversationDao().contextCheckpoint(id) }
-                    val journal = AgentConversationCodec.decodeTranscript(checkpoint?.journalJson)
-                        .ifEmpty { AgentConversationCodec.decodeTranscript(checkpoint?.historyJson) }
-                    journal + session.transcript
+                val parentLoader: (() -> List<AgentModelClient.ConversationMessage>)? = parentConversationId?.let { pid ->
+                    {
+                        val checkpoint = runBlocking { GattaDatabase.get(appContext).conversationDao().contextCheckpoint(pid) }
+                        AgentConversationCodec.decodeTranscript(checkpoint?.journalJson)
+                            .ifEmpty { AgentConversationCodec.decodeTranscript(checkpoint?.historyJson) }
+                    }
                 }
+                ConversationHistoryTool(
+                    loader = {
+                        val checkpoint = runBlocking { GattaDatabase.get(appContext).conversationDao().contextCheckpoint(id) }
+                        val journal = AgentConversationCodec.decodeTranscript(checkpoint?.journalJson)
+                            .ifEmpty { AgentConversationCodec.decodeTranscript(checkpoint?.historyJson) }
+                        journal + session.transcript
+                    },
+                    parentLoader = parentLoader,
+                )
             }
             val subagentAllowed = {
                 request.config.subagentTools && currentPermissions().subagentTools
@@ -315,20 +257,46 @@ internal class AgentRuntimeRunExecutor(
             // 双框架隔离：只有登记为「群聊会话」的对话才解析出群聊模式，普通对话恒为 null。
             val activeGroupMode = io.gatta.core.agent.subagent.AgentCollabStore
                 .resolveGroupModeForRun(appContext, conversationId)
-            val runTools = JSONArray(mcpTools.toString()).also { tools ->
-                // 小模型模式：一个工具都不下发，包括 read_history 等运行时追加的 schema。
-                if (!request.config.limitedTools) {
-                    if (subagentAllowed()) {
-                        AgentSubagentToolCatalog.appendSchemas(tools)
-                        SubagentTaskResultTools.appendSchemas(tools)
-                    }
-                    if (historyTool != null) tools.put(AgentConversationToolCatalog.schema())
-                    if (activeGroupMode == io.gatta.core.agent.subagent.GroupChatMode.LEAD) {
-                        io.gatta.core.agent.subagent.AgentRoomToolCatalog.appendLeadSchemas(tools)
-                    }
-                    if (characterMemoryTools != null && memoryEnabled) CharacterMemoryTools.appendSchemas(tools)
-                }
-            }
+            val handoffMode = io.gatta.core.config.Prefs.handoffMode()
+            val handoffMaxDepth = io.gatta.core.config.Prefs.handoffMaxDepth()
+            val handoffEnabled = conversationId != null &&
+                request.operation == AgentRuntimeWire.OP_CHAT &&
+                roleplayContext == null &&
+                activeGroupMode == null &&
+                !request.config.limitedTools &&
+                handoffMode != io.gatta.core.agent.handoff.HandoffMode.OFF
+            val handoffCapture = if (handoffEnabled) io.gatta.core.agent.handoff.SessionHandoffCapture() else null
+            val handoffTool = if (handoffEnabled && conversationId != null && handoffCapture != null) {
+                io.gatta.core.agent.handoff.SessionHandoffTool(
+                    conversationId = conversationId,
+                    currentDepth = currentHandoffDepth,
+                    modeProvider = { io.gatta.core.config.Prefs.handoffMode() },
+                    maxAutoDepthProvider = { io.gatta.core.config.Prefs.handoffMaxDepth() },
+                    hasSubstantialProgress = { request.history.size >= 4 || session.transcript.size >= 2 },
+                    pcSnapshotProvider = { capturePcSnapshotForHandoff() },
+                    capture = handoffCapture,
+                )
+            } else null
+            val healthMonitor = if (handoffEnabled) {
+                io.gatta.core.agent.model.ContextHealthMonitor(
+                    enabled = true,
+                    effectiveContextWindow = request.config.knownContextWindow ?: 200_000,
+                    clearTokensOverride = io.gatta.core.config.Prefs.handoffClearTokens(),
+                    currentDepth = currentHandoffDepth,
+                    maxAutoDepth = handoffMaxDepth,
+                )
+            } else null
+            val runTools = buildMainRunTools(
+                mcpTools = mcpTools,
+                limitedTools = request.config.limitedTools,
+                subagentAllowed = subagentAllowed(),
+                hasHistoryTool = historyTool != null,
+                activeGroupMode = activeGroupMode,
+                hasCharacterMemoryTools = characterMemoryTools != null,
+                memoryEnabled = memoryEnabled,
+                isRoleplay = roleplayContext != null,
+                hasHandoffTool = handoffTool != null,
+            )
             val leadRoomEngine = if (
                 activeGroupMode == io.gatta.core.agent.subagent.GroupChatMode.LEAD
             ) {
@@ -340,100 +308,34 @@ internal class AgentRuntimeRunExecutor(
                     memoryContext = memoryContext,
                     mcpTools = mcpTools,
                     executionContext = executor.terminalExecutionContext,
-                    capabilitiesProvider = {
-                        AgentToolCapabilities.capture(appContext).copy(penetrationMode = request.penetrationMode)
-                    },
+                    capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
                     onEvent = { ev ->
                         timing.accept(ev)
                         acceptEvent(session, ev, archivedEvents, entrySurfaceGuard, checkpointRecorder)
                     },
                 )
-            } else {
-                null
-            }
-            val runToolExecutor = AgentModelClient.ToolExecutor { call ->
-                if (
-                    leadRoomEngine != null &&
-                    call.name in io.gatta.core.agent.subagent.AgentRoomToolCatalog.LEAD_NAMES
-                ) {
-                    return@ToolExecutor leadRoomEngine.executeLeadTool(call)
-                }
-                val isInteractiveAppUi =
-                    request.handoff?.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE &&
-                        !request.runId.startsWith(AgentProactiveReplyPolicy.RUN_PREFIX)
-                val relaxedSafetyRun =
-                    request.runId.startsWith(AgentProactiveReplyPolicy.RUN_PREFIX) ||
-                        request.prompt.trimStart().startsWith("【目标】") ||
-                        io.gatta.core.agent.tool.ToolAuthorizationHub.isGoalLoopActive(conversationId)
-                val blockedBySafetyGate = io.gatta.core.agent.tool.ToolAuthorizationGuard.interceptIfDangerous(
-                    conversationId = conversationId,
-                    toolName = call.name,
-                    argumentsJson = call.argumentsJson,
-                    runController = runController,
-                    criticalOnly = relaxedSafetyRun,
-                )
-                if (blockedBySafetyGate != null) {
-                    blockedBySafetyGate
-                } else if (
-                    call.name == io.gatta.core.agent.tool.AgentAskToolCatalog.ASK_USER_QUESTION && !isInteractiveAppUi
-                ) {
-                    // 后台/外部入口没有卡片可点，直接拒绝，避免工作线程无限期挂起。
-                    AgentModelClient.ToolResult(
-                        JSONObject()
-                            .put("ok", false)
-                            .put("code", "ASK_UNAVAILABLE_IN_BACKGROUND")
-                            .put("message", "当前入口不支持交互追问卡片，请直接按合理假设继续或文字回复用户。")
-                            .toString(),
-                    )
-                } else if (call.name in SubagentTaskResultTools.names) {
-                    if (!subagentAllowed()) {
-                        AgentModelClient.ToolResult(
-                            JSONObject()
-                                .put("ok", false)
-                                .put("code", "SUBAGENT_DISABLED")
-                                .put("message", "Subagent 权限已关闭")
-                                .toString(),
-                        )
-                    } else {
-                        SubagentTaskResultTools.execute(appContext, browserKey, call)
-                    }
-                } else if (call.name in AgentSubagentToolCatalog.names) {
-                    if (!subagentAllowed()) {
-                        AgentModelClient.ToolResult(
-                            JSONObject()
-                                .put("ok", false)
-                                .put("code", "SUBAGENT_DISABLED")
-                                .put("message", "Subagent 权限已关闭")
-                                .toString(),
-                        )
-                    } else if (call.name == AgentSubagentToolCatalog.PROFILE_TOOL_NAME) {
-                        subagentExecutor.executeProfileManagement(call)
-                    } else {
-                        subagentExecutor.execute(call.round, call)
-                    }
-                } else if (call.name == AgentConversationToolCatalog.READ_HISTORY && historyTool != null) {
-                    historyTool.execute(call)
-                } else if (call.name in CharacterMemoryTools.NAMES && characterMemoryTools != null) {
-                    characterMemoryTools.execute(call)
-                } else routingExecutor.execute(call).also { result ->
-                    if (call.name == "memory_write") {
-                        runCatching { JSONObject(result.content) }.getOrNull()
-                            ?.takeIf { it.optBoolean("ok") }
-                            ?.let { ConversationMemoryPins.recordOwnWrite(conversationId, it.optString("revision")) }
-                    }
-                }
-            }
-            val effectivePrompt = if (
-                activeGroupMode == null &&
-                request.operation == AgentRuntimeWire.OP_CHAT &&
-                io.gatta.core.agent.subagent.AgentCollabStore.isBackgroundRadarEnabled(appContext) &&
-                !request.prompt.trimStart().startsWith("[后台任务雷达]")
-            ) {
-                val radar = io.gatta.core.agent.subagent.AgentBackgroundRadar.buildHint(appContext, browserKey)
-                if (radar.isNotBlank()) "$radar\n\n${request.prompt}" else request.prompt
-            } else {
-                request.prompt
-            }
+            } else null
+            val runToolExecutor = MainRunToolDispatcher(
+                appContext = appContext,
+                request = request,
+                conversationId = conversationId,
+                browserKey = browserKey,
+                runController = runController,
+                routingExecutor = routingExecutor,
+                subagentAllowed = subagentAllowed,
+                subagentExecutor = subagentExecutor,
+                historyTool = historyTool,
+                characterMemoryTools = characterMemoryTools,
+                leadRoomEngine = leadRoomEngine,
+                handoffTool = handoffTool,
+            )
+            val effectivePrompt = composeMainRunPrompt(
+                context = appContext,
+                request = request,
+                browserKey = browserKey,
+                activeGroupMode = activeGroupMode,
+                isRoleplay = roleplayContext != null,
+            )
             val peerSwarmResponse = if (
                 activeGroupMode == io.gatta.core.agent.subagent.GroupChatMode.PEER &&
                 request.operation == AgentRuntimeWire.OP_CHAT &&
@@ -448,7 +350,7 @@ internal class AgentRuntimeRunExecutor(
                     mcpTools = mcpTools,
                     executionContext = executor.terminalExecutionContext,
                     capabilitiesProvider = {
-                        AgentToolCapabilities.capture(appContext).copy(penetrationMode = request.penetrationMode)
+                        AgentToolCapabilities.capture(appContext)
                     },
                     onEvent = { ev ->
                         timing.accept(ev)
@@ -491,7 +393,6 @@ internal class AgentRuntimeRunExecutor(
                 },
                 capabilitiesProvider = {
                     AgentToolCapabilities.capture(appContext)
-                        .copy(penetrationMode = request.penetrationMode)
                 },
                 prompt = effectivePrompt,
                 assistantScreenContext = request.assistantScreenContext,
@@ -505,6 +406,8 @@ internal class AgentRuntimeRunExecutor(
                 executionContext = executor.terminalExecutionContext,
                 // 每轮按设置页开关重建；关掉时是空链，不动请求字节。
                 inputPreprocess = PromptPreprocessChain.fromPrefs(),
+                handoffCapture = handoffCapture,
+                healthMonitor = healthMonitor,
             ) { event ->
                 timing.accept(event)
                 acceptEvent(
@@ -525,6 +428,7 @@ internal class AgentRuntimeRunExecutor(
                 contextSnapshot = completedResponse.contextSnapshot?.copy(operationId = request.runId),
                 operation = request.operation,
                 rewriteTargetMessageId = request.rewriteTargetMessageId,
+                handoffDirectiveJson = completedResponse.handoffDirectiveJson,
             )
         } catch (throwable: Throwable) {
             // 失败时历史是否完整落盘不确定，放弃固定的记忆快照；记忆未变时重新注入的内容逐字节相同。
@@ -572,6 +476,7 @@ internal class AgentRuntimeRunExecutor(
                 contextSnapshot = modelFailure?.contextSnapshot?.copy(operationId = request.runId) ?: session.contextSnapshot,
                 operation = request.operation,
                 rewriteTargetMessageId = request.rewriteTargetMessageId,
+                handoffDirectiveJson = "",
             )
         } finally {
             runCatching { toolsBinding?.close() }
@@ -649,5 +554,37 @@ internal class AgentRuntimeRunExecutor(
                     "Agent runtime event projection failed: type=${throwable.safeLogType()}"
                 }
             }
+    }
+
+    private fun capturePcSnapshotForHandoff(): String {
+        if (!io.gatta.core.config.Prefs.isEnabled(io.gatta.core.config.Prefs.Keys.AGENT_PC_CONTROL_TOOLS)) {
+            return ""
+        }
+        return runCatching {
+            runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                    val settings = io.gatta.core.data.repository.PcControlRepository.settings()
+                    if (settings.normalizedBaseUrl().isBlank()) return@withTimeoutOrNull ""
+                    val parts = ArrayList<String>()
+                    val statusRes = io.gatta.core.agent.pc.PcControlClient.act(
+                        settings, "git", """{"git_action":"status"}""",
+                    )
+                    if (statusRes is io.gatta.core.agent.pc.PcControlClient.Result.Ok) {
+                        parts.add("git status: ${statusRes.body.take(800)}")
+                    }
+                    val diffRes = io.gatta.core.agent.pc.PcControlClient.act(
+                        settings, "git", """{"git_action":"diff","stat":true}""",
+                    )
+                    if (diffRes is io.gatta.core.agent.pc.PcControlClient.Result.Ok) {
+                        parts.add("git diff --stat: ${diffRes.body.take(800)}")
+                    }
+                    val bgRes = io.gatta.core.agent.pc.PcControlClient.bgStatus(settings, tail = 10)
+                    if (bgRes is io.gatta.core.agent.pc.PcControlClient.Result.Ok) {
+                        parts.add("bg_status: ${bgRes.body.take(600)}")
+                    }
+                    parts.joinToString("\n").take(2_500)
+                }.orEmpty()
+            }
+        }.getOrDefault("")
     }
 }

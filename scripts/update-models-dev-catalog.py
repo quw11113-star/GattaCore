@@ -23,7 +23,7 @@ def download_catalog() -> bytes:
     request = urllib.request.Request(
         CATALOG_URL,
         headers={
-            "User-Agent": "Gatta-Catalog-Updater",
+            "User-Agent": "Claude-Catalog-Updater",
             "Accept": "application/json",
             "Accept-Encoding": "identity",
         },

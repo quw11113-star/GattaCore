@@ -10,6 +10,8 @@ internal class ProfileRestrictedSubagentToolExecutor(
     private val detached: Boolean,
     private val delegate: AgentModelClient.ToolExecutor,
     private val checkCancellation: () -> Unit,
+    /** 每次实际执行后的回执观察：用于记录子智能体真正写过的文件。观察失败不影响工具结果。 */
+    private val onResult: (AgentModelClient.ToolCall, AgentModelClient.ToolResult) -> Unit = { _, _ -> },
 ) : AgentModelClient.ToolExecutor {
     override fun execute(toolCall: AgentModelClient.ToolCall): AgentModelClient.ToolResult {
         checkCancellation()
@@ -23,7 +25,7 @@ internal class ProfileRestrictedSubagentToolExecutor(
                     .put(
                         "message",
                         if (detached && isToolAllowed(toolCall.name)) {
-                            "后台子任务暂不允许调用非只读工具 ${toolCall.name}"
+                            "后台子任务不能调用 GUI 或子智能体类工具 ${toolCall.name}；请改用文件、终端或只读工具，或在报告中说明需要主 Agent 接手"
                         } else {
                             "当前 Subagent ($profileName) 不允许调用工具 ${toolCall.name}"
                         },
@@ -31,6 +33,8 @@ internal class ProfileRestrictedSubagentToolExecutor(
                     .toString(),
             )
         }
-        return delegate.execute(toolCall)
+        val result = delegate.execute(toolCall)
+        runCatching { onResult(toolCall, result) }
+        return result
     }
 }

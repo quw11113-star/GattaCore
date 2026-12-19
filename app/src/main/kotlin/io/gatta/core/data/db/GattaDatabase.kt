@@ -29,7 +29,7 @@ import androidx.room.migration.Migration
         TaskPlanEntity::class,
         TaskStepEntity::class,
     ],
-    version = 29,
+    version = 30,
     exportSchema = false,
 )
 internal abstract class GattaDatabase : RoomDatabase() {
@@ -77,6 +77,7 @@ internal abstract class GattaDatabase : RoomDatabase() {
                         MIGRATION_26_27,
                         MIGRATION_27_28,
                         MIGRATION_28_29,
+                        MIGRATION_29_30,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
@@ -93,6 +94,12 @@ internal abstract class GattaDatabase : RoomDatabase() {
                 instance?.close()
                 instance = null
             }
+        }
+
+        internal val MIGRATION_29_30 = Migration(29, 30) { database ->
+            database.execSQL("ALTER TABLE conversations ADD COLUMN parent_conversation_id TEXT")
+            database.execSQL("ALTER TABLE conversations ADD COLUMN handoff_depth INTEGER NOT NULL DEFAULT 0")
+            database.execSQL("ALTER TABLE conversations ADD COLUMN handoff_brief_json TEXT NOT NULL DEFAULT ''")
         }
 
         internal val MIGRATION_19_20 = Migration(19, 20) { database ->

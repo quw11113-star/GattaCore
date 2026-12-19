@@ -145,8 +145,6 @@ class AgentToolRequirementsTest {
             // PERSIST 档的工具由 tier 决定可见性（project 里 persistAvailable），
             // 传 root 时给到 ROOT_PERSIST，否则那三个 persist_* 永远不在目录里。
             tier = if (root) PrivilegeTier.ROOT_PERSIST else PrivilegeTier.NONE,
-            // vulndb_* / vuln_attempt_* 是渗透模式专属，关闭时本来就该消失。
-            penetrationMode = true,
         ),
     )
 

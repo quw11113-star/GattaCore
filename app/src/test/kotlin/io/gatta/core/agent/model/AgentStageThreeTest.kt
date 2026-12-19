@@ -50,7 +50,15 @@ class AgentStageThreeTest {
         pages.withSchema(JSONArray())
         val raw = JSONObject().put("ok", true).put("text", "中".repeat(9000))
         assertNull(pages.preview("get_logcat", raw.toString(), 10_000))
-        assertNull(pages.preview("terminal", raw.toString(), 10_000))
+        assertNull(pages.preview("terminal", raw.toString(), 10_000, arguments = JSONObject().put("action", "check_root")))
+        assertTrue(JSONObject(requireNotNull(pages.preview("read_file", raw.toString(), 10_000))).getBoolean("result_paged"))
+        assertTrue(JSONObject(requireNotNull(pages.preview("onion_fetch", raw.toString(), 10_000))).getBoolean("result_paged"))
+        assertTrue(JSONObject(requireNotNull(pages.preview("subagent_task_result", raw.toString(), 10_000))).getBoolean("result_paged"))
+        assertTrue(
+            JSONObject(
+                requireNotNull(pages.preview("terminal", raw.toString(), 10_000, arguments = JSONObject().put("action", "exec"))),
+            ).getBoolean("result_paged"),
+        )
         assertNull(pages.preview("fetch_url", raw.put("ok", false).toString(), 10_000))
     }
 

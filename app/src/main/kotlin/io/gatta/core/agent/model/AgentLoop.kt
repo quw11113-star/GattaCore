@@ -3,13 +3,6 @@ package io.gatta.core.agent.model
 import io.gatta.core.agent.runtime.AgentEvent
 import io.gatta.core.agent.runtime.AgentRunController
 import io.gatta.core.agent.roleplay.RoleplayRunContext
-import io.gatta.core.agent.subagent.AgentSubagentToolCatalog
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.supervisorScope
-import io.gatta.core.core.AndroidAgentLogger
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -52,30 +45,36 @@ internal class AgentLoop(
     private val waitBeforeToolRetry: (AgentRunController, Long) -> Unit = { controller, delay ->
         controller.awaitRetryDelay(delay)
     },
+    private val handoffCapture: io.gatta.core.agent.handoff.SessionHandoffCapture? = null,
+    private val healthMonitor: ContextHealthMonitor? = null,
 ) {
     data class Result(
         val content: String,
         val reasoningContent: String,
         val sensitiveToolCallIds: Set<String>,
-    )
-
-    private data class ToolOutcome(
-        val call: AgentModelClient.ToolCall,
-        val result: AgentModelClient.ToolResult,
-        val retries: Int = 0,
-        val executedArgs: String = call.argumentsJson,
-        val durationMs: Long = 0L,
+        val handoffDirectiveJson: String = "",
     )
 
     private var availableToolNames = emptySet<String>()
     private val accumulatedReasoning = StringBuilder()
     private val sensitiveToolCallIds = linkedSetOf<String>()
-    private val toolBatchLock = Any()
     private val resultPages = AgentToolResultPages()
     private val rootCauseGuard = AgentRootCauseGuard()
-    @Volatile private var guiObservationRequired = false
-    private val uncertainWrites = mutableSetOf<String>()
-    private val uncertainLargeWrites = mutableSetOf<String>()
+    private val batchExecutor = AgentToolBatchExecutor(
+        toolExecutor = toolExecutor,
+        runController = runController,
+        traceFormatter = traceFormatter,
+        onEvent = onEvent,
+        prepareToolCall = prepareToolCall,
+        toolGroupUnlocker = toolGroupUnlocker,
+        toolDenial = toolDenial,
+        resultPages = resultPages,
+        rootCauseGuard = rootCauseGuard,
+        sensitiveToolCallIds = sensitiveToolCallIds,
+        availableToolNamesProvider = { availableToolNames },
+        nowNanos = nowNanos,
+        waitBeforeToolRetry = waitBeforeToolRetry,
+    )
     private var pendingToolImageMessage: JSONObject? = null
     private val context = AgentContextSession(
         config, messages, systemCount, operationId, provider, runController,
@@ -163,8 +162,16 @@ internal class AgentLoop(
                 progressHint = null
             }
 
+            // 清掉上一轮残留的交互等待计数，从本轮起独立统计。
+            runController.drainInteractiveWaitNanos()
             val roundStartedAt = nowNanos()
-            fun timedOut() = (nowNanos() - roundStartedAt) / 1_000_000L >= AgentLoopSafety.ROUND_BUDGET_MS
+            var roundInteractiveWaitNanos = 0L
+            fun timedOut(): Boolean {
+                roundInteractiveWaitNanos += runController.drainInteractiveWaitNanos()
+                val effectiveMs = ((nowNanos() - roundStartedAt) - roundInteractiveWaitNanos)
+                    .coerceAtLeast(0L) / 1_000_000L
+                return effectiveMs >= AgentLoopSafety.ROUND_BUDGET_MS
+            }
 
             // 带签名的工具链沿用发出调用时的请求前缀，工具链完成后再刷新目录。
             val signedResponsePending = SignedToolContext.hasPendingResponse(messages)
@@ -195,54 +202,34 @@ internal class AgentLoop(
                 val projectedMessages = AssistantScreenContextProjection.project(
                     roleplayContext?.projectMessages(messages) ?: messages,
                 )
-                // Prompt Cache 保护：动态运行期提示不改写顶层 system prompt，而是附着在尾部工具回执上，
-                // 避免每轮/每 4 批击穿四大 Provider 的前缀缓存；仅无工具回执的格式自愈才走 system 提示。
-                // 阶段确认提示频率低（每 4/8 批一次），仍走 system，避免改动既有契约；
-                // 高频的 progress / rootCause 提示才附着到尾部工具回执，保护 Prompt Cache。
+                // Prompt Cache 保护：stageHint、progressHint 与 rootCauseGuard 提示全部附着到尾部工具回执，
+                // 避免每 4 批改写顶层 system prompt 击穿四大 Provider 的前缀缓存；
+                // 仅在没有可附着的尾部 JSON 工具回执时回退到 system 提示。
                 val stageHint = stage?.takeIf {
                     it.batches >= 4 && (round - it.round > 1 || it.batches % 4 == 0)
                 }?.display()
+                val healthHint = if (config.limitedTools || signedResponsePending || !purpose.allowsTools) null else {
+                    healthMonitor?.evaluateHint(round, AgentContextBudget.estimate(projectedMessages, systemCount))
+                }
                 val tailHint = if (config.limitedTools || signedResponsePending) null else listOfNotNull(
+                    stageHint,
                     progressHint,
                     rootCauseGuard.pendingHint(),
+                    healthHint,
                 ).joinToString("\n").ifBlank { null }
                 val tailInjected = if (tailHint != null && formatRetryHint == null) {
-                    injectRuntimeHintOnTrailingToolResult(projectedMessages, tailHint)
+                    AgentLoopPromptProjection.injectRuntimeHintOnTrailingToolResult(
+                        projectedMessages, systemCount, sensitiveToolCallIds, tailHint,
+                    )
                 } else null
                 val systemHint = if (config.limitedTools || signedResponsePending) null
-                else formatRetryHint ?: stageHint ?: (if (tailInjected == null) tailHint else null)
+                else formatRetryHint ?: (if (tailInjected == null) tailHint else null)
                 val baseProjected = tailInjected ?: projectedMessages
                 return systemHint?.let {
-                    JSONArray().also { copy ->
-                        var inserted = false
-                        for (index in 0 until baseProjected.length()) {
-                            val message = baseProjected.get(index)
-                            if (!inserted && (message as? JSONObject)?.optString("role") != "system") {
-                                copy.put(AgentRuntimeHint.message(systemHint))
-                                inserted = true
-                            }
-                            copy.put(message)
-                        }
-                        if (!inserted) copy.put(AgentRuntimeHint.message(systemHint))
-                    }
+                    AgentLoopPromptProjection.prependSystemHint(baseProjected, it)
                 } ?: baseProjected.let { raw ->
                     if (!config.limitedTools) return@let raw
-                    // 最后一道闸：角色设定、屏幕摘要都可能带 system，
-                    // 小模型模式下一律剥掉，只留 user 和 assistant。
-                    val kept = JSONArray()
-                    var stripped = 0
-                    for (index in 0 until raw.length()) {
-                        val item = raw.optJSONObject(index) ?: continue
-                        if (item.optString("role") == "system") {
-                            stripped++
-                        } else {
-                            kept.put(item)
-                        }
-                    }
-                    if (stripped > 0) {
-                        android.util.Log.d("Gatta", "limited_tools: 剥掉 " + stripped + " 条 system 消息")
-                    }
-                    kept
+                    AgentLoopPromptProjection.stripSystemMessagesForLimitedTools(raw)
                 }
             }
             var requestMessages = buildRequestMessages()
@@ -373,13 +360,13 @@ internal class AgentLoop(
             if (toolCalls.isNotEmpty()) {
                 val overCalls = localCalls + toolCalls.size > AgentLoopSafety.MAX_LOCAL_CALLS
                 val outcomes = if (overCalls) toolCalls.map { call ->
-                    rejectedToolOutcome(round, call, "AGENT_TOOL_CALL_LIMIT", "本批超过本地工具调用预算，未执行。")
+                    batchExecutor.rejectedToolOutcome(round, call, "AGENT_TOOL_CALL_LIMIT", "本批超过本地工具调用预算，未执行。")
                 } else {
                     localCalls += toolCalls.size
-                    executeToolBatch(round, toolCalls, providerResponse.stopReason, ::timedOut)
+                    batchExecutor.executeToolBatch(round, toolCalls, providerResponse.stopReason, ::timedOut)
                 }
                 outcomes.forEach { outcome ->
-                    val guided = withFailureGuidance(outcome)
+                    val guided = batchExecutor.withFailureGuidance(outcome)
                     val result = rootCauseGuard.inspectAndAnnotate(outcome.call, outcome.executedArgs, guided)
                     val original = AgentConversationCodec.toolResultMessage(outcome.call, result)
                     val preview = if (!result.sensitive && outcome.call.id !in sensitiveToolCallIds &&
@@ -404,8 +391,28 @@ internal class AgentLoop(
                 } else null
                 // 只对可判定的全失败批次计数；混合成功、不可判定或敏感回执不触发停机。
                 val entirelyFailed = providerResponse.stopReason == AssistantStopReason.TOOL_USE &&
-                    outcomes.isNotEmpty() && outcomes.all(::countsTowardsFailureLimit)
+                    outcomes.isNotEmpty() && outcomes.all(batchExecutor::countsTowardsFailureLimit)
                 val observation = progress.recordBatch(outcomes.size, fingerprint, entirelyFailed)
+                val failedInBatch = outcomes.count(batchExecutor::countsTowardsFailureLimit)
+                healthMonitor?.recordBatchOutcome(failedInBatch, outcomes.size)
+                val handoffDirective = handoffCapture?.consume()
+                if (handoffDirective != null) {
+                    publishTranscript()
+                    val summary = handoffDirective.brief.toUserFacingSummary(handoffDirective.autoStart)
+                    onEvent(
+                        AgentEvent.RunFinished(
+                            round = round,
+                            contentChars = summary.length,
+                            elapsedMs = (nowNanos() - runStartedAt) / 1_000_000L,
+                        ),
+                    )
+                    return Result(
+                        content = summary,
+                        reasoningContent = reasoningSnapshot(),
+                        sensitiveToolCallIds = sensitiveToolCallIds.toSet(),
+                        handoffDirectiveJson = handoffDirective.encode(),
+                    )
+                }
                 if (providerResponse.stopReason == AssistantStopReason.TOOL_USE && !overCalls) {
                     confirmed += outcomes.count { outcome ->
                         !outcome.result.sensitive && outcome.call.id !in sensitiveToolCallIds &&
@@ -529,15 +536,21 @@ internal class AgentLoop(
     }
 
     private fun appendPendingSteeringMessage(): Boolean {
-        val supplement = runController.pollSteeringMessage() ?: return false
-        appendMessage(steeringMessage(supplement))
-        context.userAppended()
-        return true
+        val entry = runController.pollSteeringEntry() ?: return false
+        return applySteeringEntry(entry)
     }
 
     private fun appendPendingSteeringOrSeal(): Boolean {
-        val supplement = runController.pollSteeringOrSeal() ?: return false
-        appendMessage(steeringMessage(supplement))
+        val entry = runController.pollSteeringEntryOrSeal() ?: return false
+        return applySteeringEntry(entry)
+    }
+
+    private fun applySteeringEntry(entry: io.gatta.core.agent.runtime.SteeringEntry): Boolean {
+        val msg = when (entry.source) {
+            io.gatta.core.agent.runtime.SteeringSource.USER -> steeringMessage(entry.text)
+            io.gatta.core.agent.runtime.SteeringSource.SYSTEM -> systemSteeringMessage(entry.text)
+        }
+        appendMessage(msg)
         context.userAppended()
         return true
     }
@@ -545,414 +558,23 @@ internal class AgentLoop(
     private fun steeringPrompt(supplement: String): String =
         "用户补充指令：$supplement\n\n请基于当前任务上下文继续执行，不要从头重复已经完成或已经验证过的操作。"
 
+    private fun systemSteeringPrompt(report: String): String =
+        "系统异步通知（来自后台子智能体汇报或请示，非用户输入）：\n$report\n\n" +
+            "请结合当前任务及时处理：若子智能体汇报已完成，核验其结论与产出文件后推进下一步；" +
+            "若包含子智能体向你的请示，你能自行决定就直接用 `subagent(resume_task_id=...)` 回复并续跑，" +
+            "确实需要用户拍板则调用 `ask_user_question` 弹出卡片向用户确认。"
+
     private fun steeringMessage(supplement: String): JSONObject =
         AgentConversationCodec.userTextMessage(steeringPrompt(supplement))
             .put("_gatta_message_id", "user-$operationId-supplement-${++supplementIndex}")
 
-    private fun executeToolBatch(
-        round: Int,
-        toolCalls: List<AgentModelClient.ToolCall>,
-        stopReason: AssistantStopReason,
-        timedOut: () -> Boolean,
-    ): List<ToolOutcome> {
-        if (stopReason != AssistantStopReason.TOOL_USE) {
-            return toolCalls.map { call ->
-                when (stopReason) {
-                    AssistantStopReason.OUTPUT_LIMIT -> rejectedToolOutcome(
-                        round, call, "TRUNCATED_TOOL_CALL",
-                        "模型输出达到长度上限，工具参数可能不完整；本次调用未执行，请重新提交完整参数。",
-                    )
-                    else -> rejectedToolOutcome(
-                        round, call, "UNEXPECTED_TOOL_CALL",
-                        "模型在 ${stopReason.name} 终止状态下返回了工具调用；本批调用未执行，请重新规划。",
-                    )
-                }
-            }
-        }
-
-        val outcomes = mutableListOf<ToolOutcome>()
-        var index = 0
-        while (index < toolCalls.size) {
-            if (timedOut()) {
-                outcomes += toolCalls.drop(index).map { call ->
-                    rejectedToolOutcome(round, call, "AGENT_ROUND_TIME_LIMIT", "本轮时间预算已用完，此调用未执行。")
-                }
-                break
-            }
-            val current = toolCalls[index]
-            val lane = AgentLoopSafety.parallelExecutionLane(current)
-            if (lane != null && current.name in availableToolNames) {
-                val parallelCalls = mutableListOf(current.copy(round = round))
-                val lanes = mutableSetOf(lane)
-                while (index + parallelCalls.size < toolCalls.size && parallelCalls.size < AgentLoopSafety.MAX_PARALLEL_READS) {
-                    val next = toolCalls[index + parallelCalls.size]
-                    val nextLane = AgentLoopSafety.parallelExecutionLane(next) ?: break
-                    if (next.name !in availableToolNames || !lanes.add(nextLane)) break
-                    parallelCalls += next.copy(round = round)
-                }
-                outcomes += if (parallelCalls.size == 1) {
-                    listOf(executeTool(round, parallelCalls.single()))
-                } else {
-                    runBlocking(Dispatchers.IO) {
-                        supervisorScope {
-                            parallelCalls.map { call -> async { executeTool(round, call) } }.awaitAll()
-                        }
-                    }
-                }
-                index += parallelCalls.size
-            } else if (current.name == AgentSubagentToolCatalog.TOOL_NAME && current.name in availableToolNames) {
-                val parallelBatch = mutableListOf<AgentModelClient.ToolCall>()
-                while (
-                    index < toolCalls.size &&
-                    toolCalls[index].name == AgentSubagentToolCatalog.TOOL_NAME &&
-                    toolCalls[index].name in availableToolNames
-                ) {
-                    parallelBatch += toolCalls[index].copy(round = round)
-                    index += 1
-                }
-                if (parallelBatch.size == 1) {
-                    outcomes += executeTool(round, parallelBatch.single())
-                } else {
-                    outcomes += executeParallelSubagents(round, parallelBatch)
-                }
-            } else {
-                outcomes += executeTool(round, current.copy(round = round))
-                index += 1
-            }
-        }
-        return outcomes
-    }
-
-    private fun executeParallelSubagents(
-        round: Int,
-        calls: List<AgentModelClient.ToolCall>,
-    ): List<ToolOutcome> {
-        runController.throwIfCancelled()
-        calls.forEach { toolCall ->
-            synchronized(toolBatchLock) {
-                onEvent(
-                    AgentEvent.ToolStarted(
-                        round = round,
-                        toolCallId = toolCall.id,
-                        name = toolCall.name,
-                        argsPreview = traceFormatter.summarizeArguments(toolCall),
-                        command = traceFormatter.displayCommand(toolCall),
-                    ),
-                )
-            }
-        }
-        val outcomes = runBlocking(Dispatchers.IO) {
-            supervisorScope {
-                calls.map { toolCall ->
-                    async {
-                        val startedAt = nowNanos()
-                        val result = try {
-                            val prepared = prepareToolCall(toolCall)
-                            val blocked = prepared.blocked
-                            if (blocked != null) hookBlocked(blocked)
-                            else toolExecutor.execute(toolCall.copy(argumentsJson = prepared.argumentsJson))
-                        } catch (throwable: Exception) {
-                            if (runController.isCancelled) {
-                                AgentModelClient.ToolResult(
-                                    content = JSONObject()
-                                        .put("ok", false)
-                                        .put("code", "SUBAGENT_CANCELLED")
-                                        .put("message", "已停止")
-                                        .toString(),
-                                )
-                            } else {
-                                AgentModelClient.ToolResult(
-                                    content = JSONObject()
-                                        .put("ok", false)
-                                        .put("code", "TOOL_ERROR")
-                                        .put("message", throwable.message ?: throwable.javaClass.simpleName)
-                                        .toString(),
-                                )
-                            }
-                        }
-                        synchronized(toolBatchLock) {
-                            if (result.sensitive || AgentSensitiveToolPolicy.isSensitive(toolCall.name)) {
-                                sensitiveToolCallIds += toolCall.id
-                            }
-                            val elapsedMs = ((nowNanos() - startedAt) / 1_000_000L).coerceAtLeast(0L)
-                            if (!runController.isCancelled) {
-                                emitToolFinished(round, toolCall, result, elapsedMs)
-                            }
-                            ToolOutcome(toolCall, result, durationMs = elapsedMs)
-                        }
-                    }
-                }.awaitAll()
-            }
-        }
-        runController.throwIfCancelled()
-        return outcomes
-    }
-
-    private fun executeTool(
-        round: Int,
-        toolCall: AgentModelClient.ToolCall,
-    ): ToolOutcome {
-        runController.throwIfCancelled()
-        val catalogUnlocked = if (toolCall.name !in availableToolNames) {
-            toolGroupUnlocker?.invoke(toolCall.name) == true
-        } else false
-        if (toolCall.name !in availableToolNames && !catalogUnlocked) {
-            // 目录投影会把档位不够的工具藏起来。直接报 TOOL_NOT_AVAILABLE 的话，
-            // 模型看到的是「没有这个工具」，于是换个工具再试一遍，白烧一轮；
-            // 它需要的其实是「你还差一档，去哪儿补」。
-            val denial = toolDenial?.invoke(
-                toolCall.name,
-                runCatching { JSONObject(toolCall.argumentsJson) }.getOrElse { JSONObject() },
-            )
-            if (denial != null) return deniedToolOutcome(round, toolCall, denial)
-            return rejectedToolOutcome(
-                round = round,
-                toolCall = toolCall,
-                code = "TOOL_NOT_AVAILABLE",
-                message = "工具未在本轮能力目录中提供，请使用当前可用工具",
-            )
-        }
-        if (guiObservationRequired && toolCall.name != "observe_screen" && toolCall.name != "release_gui" &&
-            io.gatta.core.agent.tool.AgentToolRequirements.requiresGuiControl(toolCall.name)
-        ) {
-            return rejectedToolOutcome(round, toolCall, "OBSERVATION_REQUIRED",
-                "上一条 GUI 动作结果未确认。请先成功执行 observe_screen，再判断是否需要继续操作。")
-        }
-        val roundCall = if (toolCall.round == round) toolCall else toolCall.copy(round = round)
-        val prepared = prepareToolCall(roundCall)
-        val blocked = prepared.blocked
-        if (blocked != null) return deniedToolOutcome(round, roundCall, hookBlocked(blocked).content)
-        val executionCall = roundCall.copy(argumentsJson = prepared.argumentsJson)
-        val guardedWrite = AgentToolRetryPolicy.hasKnownEffects(roundCall.name, executionCall.argumentsJson) &&
-            !io.gatta.core.agent.tool.AgentToolRequirements.requiresGuiControl(roundCall.name)
-        val replayKey = if (guardedWrite) AgentLoopSafety.replayKey(roundCall.name, executionCall.argumentsJson) else null
-        val replayBlocked = guardedWrite && synchronized(toolBatchLock) {
-            roundCall.name in uncertainLargeWrites || replayKey in uncertainWrites
-        }
-        if (replayBlocked) {
-            return rejectedToolOutcome(round, roundCall, "ACTION_REPLAY_BLOCKED",
-                "同一操作此前结果未确认，本次未执行。请先用只读方式核对，再由用户决定是否另开任务。")
-        }
-        synchronized(toolBatchLock) { onEvent(
-            AgentEvent.ToolStarted(
-                round = round,
-                toolCallId = roundCall.id,
-                name = roundCall.name,
-                argsPreview = traceFormatter.summarizeArguments(roundCall),
-                command = traceFormatter.displayCommand(roundCall),
-            )
-        ) }
-
-        if (roundCall.name == "edit_file" || roundCall.name == "write_file") {
-            runCatching { JSONObject(executionCall.argumentsJson).optString("path") }
-                .getOrNull()
-                ?.takeIf { it.isNotBlank() }
-                ?.let(rootCauseGuard::captureBaselineIfNeeded)
-        }
-        val toolStartedAt = nowNanos()
-        var retries = 0
-        val result = try {
-            var attempt = if (roundCall.name == AgentToolResultPages.NAME && resultPages.ownsName) {
-                resultPages.read(roundCall.argumentsJson)
-            } else toolExecutor.execute(executionCall)
-            while (retries < AgentToolRetryPolicy.MAX_RETRIES && !attempt.sensitive &&
-                !AgentSensitiveToolPolicy.isSensitive(roundCall.name) && attempt.images.isEmpty() &&
-                AgentToolRetryPolicy.parse(attempt.content)?.let {
-                    AgentToolRetryPolicy.classify(roundCall.name, it, executionCall.argumentsJson)
-                } == AgentToolRetryPolicy.Kind.TRANSIENT
-            ) {
-                val delayMs = AgentToolRetryPolicy.delayMs(retries)
-                waitBeforeToolRetry(runController, delayMs)
-                runController.throwIfCancelled()
-                retries++
-                // 只记工具名和次数，不记 URL、参数或回执。
-                runCatching { AndroidAgentLogger.info("tool_retry tool=${roundCall.name} attempt=$retries delay_ms=$delayMs") }
-                attempt = toolExecutor.execute(executionCall)
-            }
-            attempt
-        } catch (throwable: Exception) {
-            runController.throwIfCancelled()
-            AgentModelClient.ToolResult(
-                content = JSONObject()
-                    .put("ok", false)
-                    .put("code", "TOOL_ERROR")
-                    .put("message", throwable.message ?: throwable.javaClass.simpleName)
-                    .toString(),
-            )
-        }
-        synchronized(toolBatchLock) {
-        if (result.sensitive || AgentSensitiveToolPolicy.isSensitive(roundCall.name)) {
-            sensitiveToolCallIds += roundCall.id
-        }
-
-        val receipt = AgentToolRetryPolicy.parse(result.content)
-        if (guardedWrite && receipt != null && AgentToolRetryPolicy.classify(roundCall.name, receipt, executionCall.argumentsJson) in setOf(
-                AgentToolRetryPolicy.Kind.UNKNOWN_OUTCOME, AgentToolRetryPolicy.Kind.POSSIBLE_SIDE_EFFECT,
-            )) {
-            if (replayKey == null) uncertainLargeWrites += roundCall.name else uncertainWrites += replayKey
-        }
-        if (roundCall.name == "observe_screen" && receipt?.opt("ok") == true) {
-            guiObservationRequired = false
-        } else if (io.gatta.core.agent.tool.AgentToolRequirements.requiresGuiControl(roundCall.name) &&
-            roundCall.name != "observe_screen" && receipt != null &&
-            AgentToolRetryPolicy.classify(roundCall.name, receipt, roundCall.argumentsJson) in setOf(
-                AgentToolRetryPolicy.Kind.UNKNOWN_OUTCOME, AgentToolRetryPolicy.Kind.POSSIBLE_SIDE_EFFECT,
-            )
-        ) {
-            guiObservationRequired = true
-        }
-        val durationMs = ((nowNanos() - toolStartedAt) / 1_000_000L).coerceAtLeast(0L)
-        emitToolFinished(round, roundCall, result, durationMs)
-        return ToolOutcome(roundCall, result, retries, executionCall.argumentsJson, durationMs)
-        }
-    }
-
-    private fun hookBlocked(reason: String) = AgentModelClient.ToolResult(
-        JSONObject().put("ok", false).put("code", "HOOK_BLOCKED").put("message", reason).toString(),
-    )
-
-    /** 用已经拼好的拒绝体直接回执，不再套一层 ok/code/message 外壳。 */
-    private fun deniedToolOutcome(
-        round: Int,
-        toolCall: AgentModelClient.ToolCall,
-        content: String,
-    ): ToolOutcome {
-        val result = AgentModelClient.ToolResult(
-            content = content,
-            sensitive = AgentSensitiveToolPolicy.isSensitive(toolCall.name),
-        )
-        synchronized(toolBatchLock) {
-            onEvent(
-                AgentEvent.ToolStarted(
-                    round = round,
-                    toolCallId = toolCall.id,
-                    name = toolCall.name,
-                    argsPreview = traceFormatter.summarizeArguments(toolCall),
-                    command = traceFormatter.displayCommand(toolCall),
-                ),
-            )
-            if (result.sensitive) sensitiveToolCallIds += toolCall.id
-            emitToolFinished(round, toolCall, result)
-        }
-        return ToolOutcome(toolCall, result)
-    }
-    private fun rejectedToolOutcome(
-        round: Int,
-        toolCall: AgentModelClient.ToolCall,
-        code: String,
-        message: String,
-    ): ToolOutcome {
-        val result = AgentModelClient.ToolResult(
-            content = JSONObject()
-                .put("ok", false)
-                .put("code", code)
-                .put("message", message)
-                .toString(),
-            sensitive = AgentSensitiveToolPolicy.isSensitive(toolCall.name),
-        )
-        synchronized(toolBatchLock) {
-            onEvent(
-                AgentEvent.ToolStarted(
-                    round = round,
-                    toolCallId = toolCall.id,
-                    name = toolCall.name,
-                    argsPreview = traceFormatter.summarizeArguments(toolCall),
-                    command = traceFormatter.displayCommand(toolCall),
-                ),
-            )
-            if (result.sensitive) sensitiveToolCallIds += toolCall.id
-            emitToolFinished(round, toolCall, result)
-        }
-        return ToolOutcome(toolCall, result)
-    }
-
-    private fun countsTowardsFailureLimit(outcome: ToolOutcome): Boolean {
-        val (call, result) = outcome
-        if (result.sensitive || call.id in sensitiveToolCallIds || result.images.isNotEmpty()) return false
-        val receipt = AgentToolRetryPolicy.parse(result.content) ?: return false
-        return when (AgentToolRetryPolicy.classify(call.name, receipt, outcome.executedArgs)) {
-            AgentToolRetryPolicy.Kind.OTHER,
-            AgentToolRetryPolicy.Kind.UNKNOWN_OUTCOME,
-            AgentToolRetryPolicy.Kind.ARGUMENT -> true
-            else -> false
-        }
-    }
-
-    private fun withFailureGuidance(outcome: ToolOutcome): AgentModelClient.ToolResult {
-        val (call, result) = outcome
-        if (result.sensitive || call.id in sensitiveToolCallIds) return result
-        val receipt = AgentToolRetryPolicy.parse(result.content) ?: return result
-        val kind = AgentToolRetryPolicy.classify(call.name, receipt, outcome.executedArgs) ?: return result
-        val gui = io.gatta.core.agent.tool.AgentToolRequirements.requiresGuiControl(call.name)
-        receipt.put("_gatta_recovery", JSONObject()
-            .put("kind", kind.name)
-            .put("retry_count", outcome.retries)
-            .put("next_step", AgentToolRetryPolicy.guidance(kind, gui, outcome.retries)))
-        return result.copy(content = receipt.toString())
-    }
-
-    /**
-     * 把动态运行期提醒附着到最后一条非敏感工具回执的副本中，避免改写顶层 system prompt 击穿缓存。
-     * 若当前消息尾端没有可安全附着的 JSON 工具回执，返回 null 由调用方回退到 system 提示。
-     */
-    private fun injectRuntimeHintOnTrailingToolResult(source: JSONArray, hint: String): JSONArray? {
-        var targetIndex = -1
-        for (index in source.length() - 1 downTo systemCount) {
-            val item = source.optJSONObject(index) ?: continue
-            val role = item.optString("role")
-            if (role == "tool") {
-                val callId = item.optString("tool_call_id")
-                if (callId !in sensitiveToolCallIds) {
-                    targetIndex = index
-                    break
-                }
-            } else if (!item.optBoolean("_gatta_observation")) {
-                break
-            }
-        }
-        if (targetIndex < 0) return null
-        val target = source.optJSONObject(targetIndex) ?: return null
-        val rawContent = target.opt("content") as? String ?: return null
-        val parsed = runCatching { JSONObject(rawContent) }.getOrNull() ?: return null
-        parsed.put("_gatta_runtime_hint", hint)
-        return JSONArray().also { copy ->
-            for (index in 0 until source.length()) {
-                if (index == targetIndex) {
-                    copy.put(JSONObject(target.toString()).put("content", parsed.toString()))
-                } else {
-                    copy.put(source.get(index))
-                }
-            }
-        }
-    }
-
-    private fun emitToolFinished(
-        round: Int,
-        toolCall: AgentModelClient.ToolCall,
-        result: AgentModelClient.ToolResult,
-        durationMs: Long? = null,
-    ) {
-        onEvent(
-            AgentEvent.ToolFinished(
-                round = round,
-                toolCallId = toolCall.id,
-                name = toolCall.name,
-                resultSummary = traceFormatter.summarizeResult(toolCall.name, result),
-                imageCount = result.images.size,
-                imageBytes = result.images.sumOf { it.bytes },
-                success = traceFormatter.isSuccessResult(result) && (toolCall.name != "pc_act" ||
-                    AgentToolRetryPolicy.parse(result.content)?.let {
-                        !AgentToolRetryPolicy.isFailure(toolCall.name, it)
-                    } != false),
-                command = result.command,
-                durationMs = durationMs,
-            )
-        )
-    }
+    private fun systemSteeringMessage(report: String): JSONObject =
+        AgentConversationCodec.userTextMessage(systemSteeringPrompt(report))
+            .put("_gatta_message_id", "sys-steering-$operationId-${++supplementIndex}")
 
     private fun appendToolImages(
         round: Int,
-        outcomes: List<ToolOutcome>,
+        outcomes: List<AgentToolBatchExecutor.ToolOutcome>,
     ) {
         // 每个已完成结果立即落盘；图片观察仍统一放在完整工具批次之后。
         val imageOutcomes = outcomes.filter { outcome -> outcome.result.images.isNotEmpty() }
@@ -994,56 +616,6 @@ internal class AgentLoop(
             }
         }
     }
-
-    private fun ProviderEvent.toAgentEvent(round: Int): AgentEvent? =
-        when (this) {
-            ProviderEvent.RequestStarted -> AgentEvent.ProviderRequestStarted(round)
-            is ProviderEvent.ResponseHeaders -> AgentEvent.ProviderResponseStarted(round, httpCode)
-            is ProviderEvent.BlockStart -> AgentEvent.AssistantBlockStart(
-                round = round,
-                kind = kind.toRuntimeKind(),
-                index = index,
-                blockId = blockId,
-                name = name,
-            )
-            is ProviderEvent.BlockDelta -> AgentEvent.AssistantBlockDelta(
-                round = round,
-                kind = kind.toRuntimeKind(),
-                index = index,
-                deltaChars = delta.length,
-                delta = delta,
-            )
-            is ProviderEvent.BlockEnd -> AgentEvent.AssistantBlockEnd(
-                round = round,
-                kind = kind.toRuntimeKind(),
-                index = index,
-                blockId = blockId,
-                name = name,
-                contentChars = content.length,
-                replacementContent = content.takeIf { replaceContent },
-            )
-            is ProviderEvent.Usage -> AgentEvent.UsageReceived(round = round, usage = usage)
-            is ProviderEvent.HostedToolStarted -> AgentEvent.HostedToolStarted(
-                round = round,
-                toolCallId = id,
-                name = name,
-            )
-            is ProviderEvent.HostedToolFinished -> AgentEvent.HostedToolFinished(
-                round = round,
-                toolCallId = id,
-                name = name,
-                success = success,
-            )
-            is ProviderEvent.SearchSuggestions -> AgentEvent.SearchSuggestions(round, index, html)
-            is ProviderEvent.Completed -> null
-        }
-
-    private fun AssistantBlockKind.toRuntimeKind(): AgentEvent.AssistantBlockKind =
-        when (this) {
-            AssistantBlockKind.TEXT -> AgentEvent.AssistantBlockKind.TEXT
-            AssistantBlockKind.THINKING -> AgentEvent.AssistantBlockKind.THINKING
-            AssistantBlockKind.TOOL_CALL -> AgentEvent.AssistantBlockKind.TOOL_CALL
-        }
 
     private companion object {
         /** 格式损坏的自愈重试上限：整个 run 内累计，避免单次请求体积翻倍失控。 */

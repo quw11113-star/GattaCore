@@ -13,6 +13,7 @@ import io.gatta.core.agent.model.AgentModelClient
 import io.gatta.core.agent.model.AgentScreenObservationContract
 import io.gatta.core.agent.model.AgentSensitiveToolPolicy
 import io.gatta.core.agent.runtime.AgentRunCancelledException
+import io.gatta.core.agent.runtime.AgentRunController
 import io.gatta.core.agent.runtime.GuiControlCoordinator
 import io.gatta.core.agent.skill.SkillIndexService
 import io.gatta.core.agent.skill.SkillLoader
@@ -68,6 +69,7 @@ internal class AgentLocalTools(
     private val rootAvailable: () -> Boolean = { rootChannelAvailable() },
     private val guiControl: GuiControlCoordinator.RunControl? = null,
     browserSession: AgentBrowserSession? = null,
+    private val runController: AgentRunController? = null,
 ) : AgentModelClient.ToolExecutor, AutoCloseable {
 
     private val closed = AtomicBoolean(false)
@@ -101,7 +103,7 @@ internal class AgentLocalTools(
     private val registeredTools = AgentToolRegistry.bind(
         ToolProviderEnvironment(
             context, browserToolsEnabled, memoryToolsEnabled, memoryWritable,
-            gui, device, terminal, skills, browser, rootCommandExecutor, ::execute,
+            gui, device, terminal, skills, browser, rootCommandExecutor, ::execute, runController,
         ),
     )
 

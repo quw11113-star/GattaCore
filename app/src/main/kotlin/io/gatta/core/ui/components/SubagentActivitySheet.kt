@@ -2,6 +2,11 @@ package io.gatta.core.ui.components
 
 import io.gatta.core.AppStrings
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -418,7 +423,11 @@ private fun SubagentStepRow(
                 )
             }
         }
-        AnimatedVisibility(visible = expanded && hasDetail) {
+        AnimatedVisibility(
+            visible = expanded && hasDetail,
+            enter = InstrumentMotion.expandVertical(),
+            exit = InstrumentMotion.collapseVertical(),
+        ) {
             SelectionContainer {
                 Text(
                     text = step.detail,

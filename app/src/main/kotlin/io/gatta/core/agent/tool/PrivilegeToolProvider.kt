@@ -7,8 +7,6 @@ import io.gatta.core.agent.privilege.PrivilegeProfile
 import io.gatta.core.agent.privilege.PrivilegeProfileStore
 import io.gatta.core.agent.privilege.PrivilegeTier
 import io.gatta.core.agent.privilege.escalation.EscalationLedger
-import io.gatta.core.agent.privilege.vulndb.VulnAttemptRunner
-import io.gatta.core.agent.privilege.vulndb.VulnTools
 import io.gatta.core.agent.tool.AgentToolCapabilities
 import org.json.JSONArray
 import org.json.JSONObject
@@ -249,189 +247,11 @@ private object PrivilegeSchemas {
     }
 }
 
-private object VulnSchemas {
+private object EscalationSchemas {
 
-    val names: Set<String> = VulnTools.names + VulnAttemptRunner.names + EscalationLedger.names
+    val names: Set<String> = EscalationLedger.names
 
     fun appendTo(tools: JSONArray) {
-        // ── 漏洞库读写 ────────────────────────────────────────
-        tools.put(
-            fn(
-                VulnTools.LIST,
-                "查漏洞库：三层（builtin 内置精选 / fetched 网络更新 / manual 手动与 AI 写入）合并成一份，" +
-                    "可按来源、严重级、关键词过滤，也支持只看本机验证过的条目。" +
-                    "每条返回 id、标题、前提、利用材料摘要——拿 id 再去 vulndb_get 看全文。",
-                props(
-                    "source" to str("builtin / fetched / manual；留空不限"),
-                    "severity" to enumOf("严重级过滤", "critical", "high", "medium", "low", "info"),
-                    "query" to str("关键词，匹配 id、标题、前提、说明与备注"),
-                    "confirmed_only" to bool("只要在本机实机验证过可用的条目"),
-                    "limit" to num("返回条数，默认 20，最多 100"),
-                    "offset" to num("跳过条数，用于翻页"),
-                ),
-                emptyList(),
-            ),
-        )
-        tools.put(
-            fn(
-                VulnTools.GET,
-                "按 id 取一条漏洞的全部字段（含受影响条件、参考链接、备注）。",
-                props("id" to str("漏洞 id，如 CVE-2024-1086")),
-                listOf("id"),
-            ),
-        )
-        tools.put(
-            fn(
-                VulnTools.UPSERT,
-                "写入或更新 manual 层的漏洞条目——这是 AI 自动写库的接口，与界面表单写同一个文件。" +
-                    "按字段合并：只传要改的字段，没传的沿用旧值；同 id 再写一次即更新，不会产生重复条目。" +
-                    "挖到新洞、跑出验证结果、补充利用细节都走这里。写入后立刻能被 vulndb_list 与匹配看到。" +
-                    "builtin 与 fetched 层不可改写（前者在 APK 里，后者每次拉取整层替换）。",
-                props(
-                    "id" to str("必填。CVE 编号或自定义标识，只接受字母数字与 . _ -，长度 2~64"),
-                    "title" to str("标题；新建时必填，更新时可省"),
-                    "type" to enumOf(
-                        "类型",
-                        "kernel_escalation", "driver_escalation", "bluetooth_entry",
-                        "sandbox_escape", "logic", "other",
-                    ),
-                    "severity" to enumOf("严重级", "critical", "high", "medium", "low", "info"),
-                    "prerequisites" to str("人话版前提条件，界面上直接展示"),
-                    "description" to str("漏洞说明：成因、影响范围、触发面"),
-                    "exploit_hint" to str("利用材料的获取方式与用法；没有公开 PoC 就写清需要自研"),
-                    "references" to arrayOf("参考链接；传了就整体替换，不传保留旧值"),
-                    "notes" to str("备注：本机验证现象、失败原因、注意事项"),
-                    "confirmed_working" to bool("本机实机验证过确实可用才置 true"),
-                    "affected" to obj(
-                        "受影响条件，全部可选；缺失字段表示不限",
-                        props(
-                            "manufacturers" to arrayOf("厂商关键字（小写包含匹配），如 samsung"),
-                            "soc_platforms" to arrayOf("SoC / 平台关键字，如 exynos、sm8750"),
-                            "kernel_prefixes" to arrayOf("内核版本前缀，如 6.6.30"),
-                            "sdk_min" to num("最低 Android SDK"),
-                            "sdk_max" to num("最高 Android SDK"),
-                            "patch_before" to str("补丁级别早于此日期（yyyy-MM-dd）才受影响"),
-                            "requires_shell" to bool("利用时需要 shell 身份（Shizuku/adb）"),
-                            "requires_root" to bool("利用时需要已有 root"),
-                            "requires_bootloader_unlocked" to bool("利用时需要 BL 解锁"),
-                        ),
-                    ),
-                ),
-                listOf("id"),
-            ),
-        )
-        tools.put(
-            fn(
-                VulnTools.DELETE,
-                "从 manual 层删除一条。只删得动 manual：builtin 与 fetched 是只读层。",
-                props("id" to str("manual 条目的 id")),
-                listOf("id"),
-            ),
-        )
-        tools.put(
-            fn(
-                VulnTools.MATCH,
-                "拿当前设备跑一次侦查（含 su 实测，可能弹 Root 授权窗），再与全库逐条比对。" +
-                    "返回命中条目、匹配依据（哪些条件对上、哪些未测），结果缓存两分钟。" +
-                    "想知道这台机器「可能吃哪些洞」，先调它，再用 vuln_attempt_start 挑一条试。",
-                props(),
-                emptyList(),
-            ),
-        )
-
-        // ── 尝试会话 ──────────────────────────────────────────
-        tools.put(
-            fn(
-                VulnAttemptRunner.START,
-                "为一条命中的漏洞开一个尝试会话：核对条目是否存在，按前提与利用材料生成分步计划，" +
-                    "返回 session_id。会话状态落盘，换一轮对话也接着推进。一个会话只对应一条漏洞。",
-                props(
-                    "vuln_id" to str("漏洞 id，来自 vulndb_match / vulndb_list"),
-                    "notes" to str("本次尝试的目标或已知线索，可省"),
-                ),
-                listOf("vuln_id"),
-            ),
-        )
-        tools.put(
-            fn(
-                VulnAttemptRunner.PROBE,
-                "在会话内跑只读探测：身份、SELinux、内核版本、补丁级别、启动链、kptr_restrict、" +
-                    "dmesg_restrict、ASLR、perf 限制、kallsyms 可读性、模块数、su 是否存在、by-name 是否可枚举、" +
-                    "可写暂存目录、user namespace、system 挂载方式。命令由框架固定，不接受自定义。" +
-                    "不传 checks 就是全跑一遍。",
-                props(
-                    "session_id" to str("尝试会话 id"),
-                    "checks" to arrayOf("只跑指定项，如 [\"selinux\",\"kptr\",\"su\"]；留空跑全部"),
-                ),
-                listOf("session_id"),
-            ),
-        )
-        tools.put(
-            fn(
-                VulnAttemptRunner.EXEC,
-                "在会话内执行一条命令并记录结果（退出码、stdout 尾部）。默认 30 秒超时，最长 180 秒。" +
-                    "拒绝写块设备——那要走 persist_write_partition，那里有备份、容量校验与回读比对。" +
-                    "一次 exit 0 不等于提权成功，别拿它当结论。",
-                props(
-                    "session_id" to str("尝试会话 id"),
-                    "command" to str("要执行的命令，不超过 2000 字符"),
-                    "timeout_ms" to num("超时毫秒，默认 30000，范围 1000~180000"),
-                ),
-                listOf("session_id", "command"),
-            ),
-        )
-        tools.put(
-            fn(
-                VulnAttemptRunner.FINISH,
-                "给尝试会话收尾。success=true 才会把该条目标成「本机验证过可用」，并按参数自动在提权台账里" +
-                    "登记一条通道（默认开启登记）；success=false 必须写 outcome，说清断在哪一步。" +
-                    "登记完记得 escalation_verify 实测 uid——没校验的通道不参与档位合成。",
-                props(
-                    "session_id" to str("尝试会话 id"),
-                    "success" to bool("是否真的拿到了预期身份"),
-                    "outcome" to str("结论：成功拿到了什么，或失败断在哪一步、看到什么现象"),
-                    "register_escalation" to bool("成功后是否自动登记提权通道，默认 true"),
-                    "source" to enumOf(
-                        "提权来源，默认 vuln_exploit",
-                        "vuln_exploit", "magisk", "kernelsu", "apatch", "shizuku_root", "shell_borrow",
-                    ),
-                    "tier" to enumOf("通道档位，默认 root_temp", "shell", "root_temp", "root_persist"),
-                    "health_command" to str("健康检查命令，能打印 uid 数字的，默认 id -u"),
-                    "rearm_command" to str("掉权/重启后重新拉起的命令；漏洞提权想维持就必须给"),
-                    "cleanup_commands" to arrayOf("撤销时要执行的清理命令，最多 6 条"),
-                ),
-                listOf("session_id", "success"),
-            ),
-        )
-        tools.put(
-            fn(
-                VulnAttemptRunner.STATUS,
-                "看单个尝试会话的全部细节：计划、每次探测输出、每条命令与退出码、结论。",
-                props("session_id" to str("尝试会话 id")),
-                listOf("session_id"),
-            ),
-        )
-        tools.put(
-            fn(
-                VulnAttemptRunner.LIST,
-                "列出最近的尝试会话（默认 10 条），按更新时间倒序。",
-                props("limit" to num("返回条数，默认 10")),
-                emptyList(),
-            ),
-        )
-        tools.put(
-            fn(
-                VulnAttemptRunner.ABORT,
-                "中止一个尝试会话：只改状态并写原因，系统里的改动一概不动。" +
-                    "真要回滚，用 escalation_release 跑该通道登记的清理命令。",
-                props(
-                    "session_id" to str("尝试会话 id"),
-                    "reason" to str("中止原因"),
-                ),
-                listOf("session_id"),
-            ),
-        )
-
         // ── 提权通道管理 ──────────────────────────────────────
         tools.put(
             fn(
@@ -565,12 +385,9 @@ private object VulnSchemas {
 }
 
 /**
- * 权限画像、永久 Root 分区操作、漏洞库与提权台账。
+ * 权限画像、永久 Root 分区操作与提权通道台账。
  *
- * 这三组工具此前留在 `AgentLocalTools` 的 `when` 分支里，schema 也分散在
- * `AgentPrivilegeToolCatalog` / `AgentVulnToolCatalog` 两个旧声明类中：
- * 加一个工具要改四个文件，权限元数据还得去 `AgentToolRequirements` 的旧表里补一行。
- * 现在声明、权限、执行都在这一处，注册表是唯一入口。
+ * 声明、权限、执行统一收口在此，注册表是唯一入口。
  */
 internal object PrivilegeToolProvider : AgentToolProvider {
     override val slot: ToolCatalogSlot = ToolCatalogSlot.PRIVILEGE
@@ -586,14 +403,14 @@ internal object PrivilegeToolProvider : AgentToolProvider {
             PrivilegeSchemas.PERSIST_WRITE_PARTITION,
             PrivilegeSchemas.PERSIST_SET_SELINUX,
         ).forEach { name -> check(put(name, LocalToolRequirement(RootRequirement.PERSIST)) == null) }
-        VulnSchemas.names.forEach { name ->
-            check(put(name, LocalToolRequirement(RootRequirement.PARTIAL)) == null) { "Duplicate vuln tool: $name" }
+        EscalationSchemas.names.forEach { name ->
+            check(put(name, LocalToolRequirement(RootRequirement.PARTIAL)) == null) { "Duplicate escalation tool: $name" }
         }
     }
 
     override fun declare(tools: JSONArray, options: ToolProviderOptions) {
         PrivilegeSchemas.appendTo(tools)
-        VulnSchemas.appendTo(tools)
+        EscalationSchemas.appendTo(tools)
     }
 
     override fun bind(environment: ToolProviderEnvironment): BoundToolProvider = object : BoundToolProvider {
@@ -601,8 +418,6 @@ internal object PrivilegeToolProvider : AgentToolProvider {
             { command, timeout, maxOutput -> environment.rootCommandExecutor.execute(command, timeout, maxOutput) }
 
         private val persistTools by lazy { io.gatta.core.agent.privilege.PersistPartitionTools(exec()) }
-        private val vulnTools by lazy { io.gatta.core.agent.privilege.vulndb.VulnTools(environment.context, exec()) }
-        private val vulnAttempts by lazy { io.gatta.core.agent.privilege.vulndb.VulnAttemptRunner(environment.context, exec()) }
         private val drill by lazy { PrivilegeDegradeDrill { call -> environment.reentrant(call) } }
 
         override fun execute(name: String, args: JSONObject): AgentModelClient.ToolResult {
@@ -613,8 +428,6 @@ internal object PrivilegeToolProvider : AgentToolProvider {
                 PrivilegeSchemas.PERSIST_PARTITION_BACKUP -> persistTools.backup(args)
                 PrivilegeSchemas.PERSIST_WRITE_PARTITION -> persistTools.writePartition(args)
                 PrivilegeSchemas.PERSIST_SET_SELINUX -> persistTools.setSelinux(args)
-                in io.gatta.core.agent.privilege.vulndb.VulnTools.names -> vulnTools.execute(name, args)
-                in io.gatta.core.agent.privilege.vulndb.VulnAttemptRunner.names -> vulnAttempts.execute(name, args)
                 else -> io.gatta.core.agent.privilege.escalation.EscalationLedger.execute(
                     environment.context, name, args, exec(),
                 )

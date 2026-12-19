@@ -1,6 +1,8 @@
 package io.gatta.core.ui.screens.terminal
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import io.gatta.core.ui.components.InstrumentMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -256,6 +258,7 @@ private fun KeyCap(
             pressed -> colors.surfaceContainerHighest
             else -> idle
         },
+        animationSpec = tween(140, easing = InstrumentMotion.Emphasized),
         label = "keyBackground",
     )
     val content = when (sticky) {

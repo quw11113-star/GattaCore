@@ -3,6 +3,8 @@ package io.gatta.core.ui.screens.characters
 import io.gatta.core.AppStrings
 import io.gatta.core.R
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import io.gatta.core.ui.components.InstrumentMotion
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -268,6 +270,7 @@ internal fun GreetingPager(
                     if (greetings.size > 1) {
                         val badge by animateColorAsState(
                             if (page == pagerState.settledPage) colors.primary else Color.Transparent,
+                            animationSpec = tween(180, easing = InstrumentMotion.Emphasized),
                             label = "greeting_selected",
                         )
                         Box(

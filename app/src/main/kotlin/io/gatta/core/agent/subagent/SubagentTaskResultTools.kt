@@ -17,7 +17,7 @@ internal object SubagentTaskResultTools {
         tools.put(
             AgentToolSchema.function(
                 name = LIST_NAME,
-                description = "List recent asynchronous subagent tasks for the current conversation, including queued/running status and unread terminal results. A result counts as read only after this agent reads it with `subagent_task_result`; listing never marks anything read. If any listed task has a terminal status and `result_read=false`, read it and report it to the user instead of waiting for them to ask.",
+                description = "List recent asynchronous subagent tasks for the current conversation, including queued/running status, produced file counts/paths, and unread terminal results. A result counts as read only after this agent reads it with `subagent_task_result`; listing never marks anything read. If any listed task has a terminal status and `result_read=false`, read it and report it to the user instead of waiting for them to ask.",
                 parameters = JSONObject()
                     .put("type", "object")
                     .put("properties", JSONObject().put(
@@ -31,7 +31,7 @@ internal object SubagentTaskResultTools {
         tools.put(
             AgentToolSchema.function(
                 name = READ_NAME,
-                description = "Read one asynchronous subagent task belonging to the current conversation. Returns its status, output/error, and progress; reading a terminal result marks it as read for retention cleanup.",
+                description = "Read one asynchronous subagent task belonging to the current conversation. Returns its status, output/error, progress, and runtime-verified `files` produced (with path, tool, environment, identity, size_bytes). Reading a terminal result marks it as read for retention cleanup; inspect key files with matching environment/identity before delivering to the user.",
                 parameters = JSONObject()
                     .put("type", "object")
                     .put("properties", JSONObject().put(
@@ -70,6 +70,7 @@ internal object SubagentTaskResultTools {
                     val tasks = runBlocking { repository.recentForConversation(conversationKey, requestedLimit) }
                     val items = JSONArray()
                     tasks.forEach { task ->
+                        val delivery = SubagentDelivery.split(task.output)
                         items.put(
                             JSONObject()
                                 .put("task_id", task.id)
@@ -78,6 +79,13 @@ internal object SubagentTaskResultTools {
                                 .put("status", task.status)
                                 .put("current_action", task.currentAction)
                                 .put("has_result", task.status in TERMINAL_STATUSES)
+                                .put("has_output", task.output.isNotBlank())
+                                .put("file_count", delivery.files.size)
+                                .put("files", JSONArray(delivery.files.take(5).map { it.path }))
+                                .put("needs_parent_reply", delivery.parentQuestion != null)
+                                .apply {
+                                    delivery.parentQuestion?.let { put("parent_question", it.toJson()) }
+                                }
                                 .put("result_read", task.resultRead)
                                 .put("created_at", task.createdAt)
                                 .put("updated_at", task.updatedAt)
@@ -100,6 +108,7 @@ internal object SubagentTaskResultTools {
                     }
                     val task = runBlocking { repository.readResultForConversation(conversationKey, taskId) }
                         ?: return failure("SUBAGENT_TASK_NOT_FOUND", "当前会话中没有此子任务")
+                    val delivery = SubagentDelivery.split(task.output)
                     AgentModelClient.ToolResult(
                         content = JSONObject()
                             .put("ok", true)
@@ -109,6 +118,12 @@ internal object SubagentTaskResultTools {
                             .put("status", task.status)
                             .put("current_action", task.currentAction)
                             .put("output", task.output)
+                            .put("files", SubagentDelivery.filesJson(delivery.files))
+                            .put("file_count", delivery.files.size)
+                            .put("needs_parent_reply", delivery.parentQuestion != null)
+                            .apply {
+                                delivery.parentQuestion?.let { put("parent_question", it.toJson()) }
+                            }
                             .put("error", task.error)
                             .put("result_read", task.resultRead)
                             .put("created_at", task.createdAt)

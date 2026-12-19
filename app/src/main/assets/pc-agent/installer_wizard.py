@@ -115,7 +115,7 @@ class InstallerWizardApp:
         try:
             target.mkdir(parents=True, exist_ok=True)
             bundle = get_bundle_dir()
-            for fname in ("pc_agent.py", "act_layer.py"):
+            for fname in ("pc_agent.py", "act_layer.py", "pty_layer.py"):
                 src = bundle / fname
                 if src.exists():
                     shutil.copy2(src, target / fname)

@@ -1,4 +1,4 @@
-# Gatta 框架编译指南
+# GattaCore 框架编译指南
 
 > 从零开始：下载工具 → 准备环境 → 编译 → 签名 → 安装
 
@@ -23,22 +23,29 @@
 
 ## 二、需要下载的软件
 
-### 1. JDK 25
+### 1. JDK 25 (Early Access)
 
 这个项目使用 Java 25 工具链。Gradle 9.7.1 通过 `foojay-resolver-convention` 插件可以**自动下载**对应 JDK，所以你也可以跳过手动安装——首次编译时 Gradle 会自动从 Adoptium 拉取。
 
 如果你想手动安装：
 
-- **Oracle JDK 25 或 Eclipse Temurin 25**
-  - 下载：https://adoptium.net/temurin/releases/ 或 https://jdk.java.net/25/
+- **Oracle OpenJDK 25 EA**
+  - 下载：https://jdk.java.net/25/
+  - 选择 `Linux / AArch64` 或 `Windows / x64` 对应平台的 tar.gz / zip
+  - 当前最新版本：`25-ea+26`（EA 版本号持续更新，选最新即可）
 
-> **推荐做法**：本机安装任意 JDK 21+ 用于启动 Gradle，让 Gradle 的 foojay 插件自动下载 JDK 25 作为编译工具链。这样你不需要手动找 JDK 25 包。
+- **Eclipse Adoptium / Temurin 25**（等正式发布后可用）
+  - 下载：https://adoptium.net/temurin/releases/
+  - 项目的 `settings.gradle.kts` 已配置 foojay resolver，Gradle 会自动从这里拉
+
+> **推荐做法**：本机安装任意 JDK 21+ 用于启动 Gradle，让 Gradle 的 foojay 插件自动下载 JDK 25 作为编译工具链。这样你不需要手动找 JDK 25 EA 包。
 
 ### 2. Android Studio + Android SDK
 
 - **Android Studio**
-  - 版本：使用官方最新的 Android Studio 预览版/正式版均可（以能装上 Android SDK 37 为准）
+  - 版本：**Meerkat Feature Drop (2024.3.2)** 或更新
   - 下载：https://developer.android.com/studio
+  - 为什么需要这个版本：AGP 9.4.1 需要配套的 Studio 版本
 
 - **Android SDK** (通过 Android Studio SDK Manager 安装)
   - SDK Platform：**Android 16 (API 37)**（compileSdk 37 必须）
@@ -93,9 +100,9 @@ chmod +x gradlew
 id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 ```
 
-这意味着只要你本机有 JDK 21+ 能启动 Gradle，编译时 Gradle 会自动从 foojay 下载 JDK 25 到 `~/.gradle/jdks/`。
+这意味着只要你本机有 JDK 21+ 能启动 Gradle，编译时 Gradle 会自动从 foojay 下载 JDK 25 EA 到 `~/.gradle/jdks/`。
 
-如果网络不好，手动下载 JDK 25 后设置：
+如果网络不好，手动下载 JDK 25 EA 后设置：
 ```bash
 export JAVA_HOME=/path/to/jdk-25
 ```
@@ -107,13 +114,12 @@ export JAVA_HOME=/path/to/jdk-25
 ### Debug 包（日常测试用）
 
 ```bash
-cd GATTA框架源码
 ./gradlew assembleDebug
 ```
 
 产出位置：
 ```
-app/build/outputs/apk/debug/Gatta-v3.3.5-debug.apk
+app/build/outputs/apk/debug/GattaCore-v3.11.226-debug.apk
 ```
 
 Debug 包**自动使用 Android 默认 debug 签名**（`~/.android/debug.keystore`），可以直接安装到手机。
@@ -121,13 +127,12 @@ Debug 包**自动使用 Android 默认 debug 签名**（`~/.android/debug.keysto
 ### Release 包（正式发布用）
 
 ```bash
-cd GATTA框架源码
 ./gradlew assembleRelease
 ```
 
 产出位置：
 ```
-app/build/outputs/apk/release/Gatta-v3.3.5.apk
+app/build/outputs/apk/release/GattaCore-v3.11.226.apk
 ```
 
 ---
@@ -168,7 +173,7 @@ keytool -genkeypair \
   -keystore gatta-release.jks \
   -storepass 你想设的密码 \
   -keypass 你想设的密码 \
-  -dname "CN=Gatta, OU=Dev, O=Personal, L=Unknown, ST=Unknown, C=CN"
+  -dname "CN=GattaCore, OU=Dev, O=Personal, L=Unknown, ST=Unknown, C=CN"
 ```
 
 然后设置上面的 4 个环境变量指向它，再 `assembleRelease`。
@@ -182,11 +187,11 @@ Release APK 会产出，但**未签名**（`signingConfig` 为 null 时 AGP 不�
 $ANDROID_HOME/build-tools/37.0.0/apksigner sign \
   --ks gatta-release.jks \
   --ks-key-alias gatta \
-  --out Gatta-v3.3.5-signed.apk \
-  app/build/outputs/apk/release/Gatta-v3.3.5.apk
+  --out GattaCore-v3.11.226-signed.apk \
+  app/build/outputs/apk/release/GattaCore-v3.11.226.apk
 ```
 
-> **重要**：安装到已有 Gatta 的手机上时，新 APK 的签名必须与手机上已安装版本一致，否则需要先卸载旧版。
+> **重要**：安装到已有 GattaCore 的手机上时，新 APK 的签名必须与手机上已安装版本一致，否则需要先卸载旧版。
 
 ---
 
@@ -194,10 +199,10 @@ $ANDROID_HOME/build-tools/37.0.0/apksigner sign \
 
 ```bash
 # USB 连接手机，开启 USB 调试
-adb install -r app/build/outputs/apk/debug/Gatta-v3.3.5-debug.apk
+adb install -r app/build/outputs/apk/debug/GattaCore-v3.11.226-debug.apk
 
 # 或者 Release
-adb install -r app/build/outputs/apk/release/Gatta-v3.3.5.apk
+adb install -r app/build/outputs/apk/release/GattaCore-v3.11.226.apk
 ```
 
 也可以直接把 APK 传到手机上用文件管理器点击安装。
@@ -245,4 +250,4 @@ $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37"
 
 ---
 
-*文档生成时间：基于 Gatta v3.3.5 (versionCode 2026102801) 源码*
+*文档更新时间：基于 GattaCore v3.11.226 (versionCode 2026121415) 源码*

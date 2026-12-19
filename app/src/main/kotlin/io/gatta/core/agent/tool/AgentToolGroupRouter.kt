@@ -109,10 +109,11 @@ internal object AgentToolGroupRouter {
 
     fun slotOf(key: String): ToolCatalogSlot? = groupOf(key)?.slot
 
-    /** 目录正文；不含任何具体工具的 schema。 */
-    fun catalogText(): String = buildString {
+    /** 目录正文；不含任何具体工具的 schema，且隐藏已在设置中关闭的分组。 */
+    fun catalogText(allowed: (ToolCatalogSlot) -> Boolean = { true }): String = buildString {
         appendLine("可用工具分组（每组需先用 use_tool_group 解锁，解锁后本任务内持续可用）：")
         for (group in groups) {
+            if (!allowed(group.slot)) continue
             appendLine("- ${group.key} · ${group.title}：${group.hint}")
         }
         appendLine()
@@ -136,21 +137,29 @@ internal object AgentToolGroupRouter {
             AgentToolSchema.function(
                 name = USE_TOOL_GROUP,
                 description =
-                    "解锁一组工具，之后本任务内该组的具体工具才会出现在可用列表里。" +
-                        "一次任务通常只需要 1 到 3 组；不确定先后顺序时可以先解锁最相关的一组，动手过程中再补。" +
-                        "group 必须是 list_tool_groups 返回的 key。核心组无需解锁。",
+                    "解锁一组或多组工具，之后本任务内这些组的具体工具才会出现在可用列表里。" +
+                        "一次任务通常只需要 1 到 3 组；可通过 groups 一次批量解锁以减少往返次数，或用 group 解锁单个分组。" +
+                        "key 必须来自 list_tool_groups 返回的列表。核心组无需解锁。",
                 parameters = JSONObject()
                     .put("type", "object")
                     .put(
                         "properties",
-                        JSONObject().put(
-                            "group",
-                            JSONObject()
-                                .put("type", "string")
-                                .put("description", "分组 key，取自 list_tool_groups 的输出"),
-                        ),
+                        JSONObject()
+                            .put(
+                                "group",
+                                JSONObject()
+                                    .put("type", "string")
+                                    .put("description", "单个分组 key，取自 list_tool_groups 的输出"),
+                            )
+                            .put(
+                                "groups",
+                                JSONObject()
+                                    .put("type", "array")
+                                    .put("items", JSONObject().put("type", "string"))
+                                    .put("description", "一次批量解锁多个分组 key，减少往返次数"),
+                            ),
                     )
-                    .put("required", JSONArray().put("group"))
+                    .put("required", JSONArray())
                     .put("additionalProperties", false),
             ),
         )

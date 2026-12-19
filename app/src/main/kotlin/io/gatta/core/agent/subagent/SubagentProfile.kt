@@ -1,6 +1,7 @@
 package io.gatta.core.agent.subagent
 
 import io.gatta.core.agent.context.PersonalSearchTools
+import io.gatta.core.agent.tool.AgentAskToolCatalog
 import io.gatta.core.agent.tool.AgentFileToolCatalog
 import io.gatta.core.agent.tool.AgentPhoneToolCatalog
 import io.gatta.core.agent.tool.AgentTerminalToolCatalog
@@ -28,7 +29,7 @@ internal data class SubagentProfile(
     val filePath: String? = null,
 ) {
     fun buildSystemPrompt(): String =
-        "$SUBAGENT_ROLE_PREFIX\n\n$roleInstruction"
+        "$SUBAGENT_ROLE_PREFIX\n\n$roleInstruction\n\n${SubagentDelivery.CONTRACT}"
 
     fun filterTools(allTools: JSONArray): JSONArray = JSONArray().also { filtered ->
         for (index in 0 until allTools.length()) {
@@ -56,9 +57,10 @@ internal data class SubagentProfile(
         const val DEFAULT_TYPE = TYPE_EXPLORE
 
         private const val SUBAGENT_ROLE_PREFIX =
-            "你当前作为 Subagent（子智能体）运行。你收到的 user 消息均由主 Agent 派发，而非终端用户直接输入。" +
-                "主 Agent 看不到你的中间思考与工具调用过程，只能看到你结束时的最后一条回复（final message）。" +
-                "不要向终端用户直接提问；如果任务存在歧义或缺少前置条件，请在最终回复中向主 Agent 清晰说明。"
+            "你当前作为 Subagent（子智能体）独立执行后台/子任务。你收到的 user 消息均由主 Agent 派发，而非终端用户直接输入。" +
+                "主 Agent 看不到你的中间思考与工具调用过程，只能看到你结束时的最后一条回复（final message）以及运行时记录的文件与请示。" +
+                "严禁向终端用户提问或尝试直接与用户交互；如果在执行过程中遇到需求歧义、方案拍板或缺少主 Agent/用户授权的关键前提，" +
+                "请优先调用 `ask_parent` 工具向主 Agent 提交结构化请示，然后立即停止继续调用其他工具，简短说明当前进度与卡点后结束本轮，等待主 Agent 答复并续跑。"
 
         /**
          * 子智能体仅有两类结构性禁用：不操作用户 GUI、不再派生子智能体。
@@ -69,6 +71,7 @@ internal data class SubagentProfile(
             AgentSubagentToolCatalog.PROFILE_TOOL_NAME,
             SubagentTaskResultTools.LIST_NAME,
             SubagentTaskResultTools.READ_NAME,
+            AgentAskToolCatalog.ASK_USER_QUESTION, // 后台子智能体无交互卡片，调它会把工作线程无限期挂死。
             "browser_use", // Interactive browser UI is GUI, not headless web_search/fetch_url.
         ) + AgentToolRequirements.toolNames.filterTo(mutableSetOf()) { name ->
             AgentToolRequirements.requiresGuiControl(name) ||

@@ -1,4 +1,4 @@
-<#
+﻿<#
   在 Windows 上零预装环境自动准备构建依赖并打包生成独立安装程序 EXE：
   输出：.\dist\GattaCore-PCAgent-Setup.exe
 #>
@@ -61,6 +61,7 @@ Write-Host "[3/4] 打包安装向导（内嵌 pc_agent.exe）..."
     --add-data "$SvcExe;." `
     --add-data "pc_agent.py;." `
     --add-data "act_layer.py;." `
+    --add-data "pty_layer.py;." `
     installer_wizard.py
 
 Write-Host "[4/4] 打包完成！安装程序位于: $(Join-Path $Here "dist\$OutName.exe")"

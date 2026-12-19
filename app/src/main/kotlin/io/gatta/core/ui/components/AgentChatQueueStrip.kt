@@ -81,7 +81,7 @@ internal fun AgentChatQueueStrip(
     }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = 200, easing = InstrumentMotion.Emphasized),
         label = "queue_chevron",
     )
     val first = queuedMessages.first()
@@ -168,8 +168,8 @@ internal fun AgentChatQueueStrip(
 
         AnimatedVisibility(
             visible = expanded && hasMultiple,
-            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-            exit = fadeOut(tween(110)) + shrinkVertically(tween(150)),
+            enter = fadeIn(tween(180, easing = InstrumentMotion.Emphasized)) + expandVertically(tween(220, easing = InstrumentMotion.Emphasized)),
+            exit = fadeOut(tween(120, easing = InstrumentMotion.EmphasizedAccelerate)) + shrinkVertically(tween(160, easing = InstrumentMotion.EmphasizedAccelerate)),
         ) {
             Column(
                 modifier = Modifier

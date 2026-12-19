@@ -2,6 +2,8 @@ package io.gatta.core.ui.pages.providers
 
 import io.gatta.core.AppStrings
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import io.gatta.core.ui.components.InstrumentMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,7 +46,11 @@ internal fun LazyListScope.providerHeadersEditor(
     // 请求头数量很少且必须收进同一张卡片，折叠/展开态整组重排，不拆成独立 Lazy 条目。
     item(key = "custom_headers") {
         ProviderSection(title = AppStrings.get(R.string.phe_000)) {
-            val chevronRotation by animateFloatAsState(if (expanded) 180f else 0f)
+            val chevronRotation by animateFloatAsState(
+                if (expanded) 180f else 0f,
+                animationSpec = tween(200, easing = InstrumentMotion.Emphasized),
+                label = "headers-chevron",
+            )
             GattaPreference(
                 title = if (headers.isEmpty()) AppStrings.get(R.string.phe_001) else AppStrings.get(R.string.phe_002, headers.size),
                 summary = AppStrings.get(R.string.phe_003),

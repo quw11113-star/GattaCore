@@ -58,13 +58,14 @@ internal fun ChatUsageChip(
     val label = if (hitRate != null) "${hitRate.toInt()}%" else "—"
 
     Box(modifier = modifier) {
+        val palette = LocalInstrumentPalette.current
         Box(
             modifier = Modifier
                 .heightIn(min = 34.dp)
                 .widthIn(min = 42.dp, max = if (compact) 72.dp else 92.dp)
                 .clip(RoundedCornerShape(17.dp))
-                .background(Color.White.copy(alpha = 0.065f))
-                .border(1.dp, Color.White.copy(alpha = 0.13f), RoundedCornerShape(17.dp))
+                .background(palette.surface)
+                .border(0.75.dp, palette.lineSubtle, RoundedCornerShape(17.dp))
                 .clickable { showDetail = true }
                 .padding(horizontal = if (compact) 8.dp else 11.dp),
             contentAlignment = Alignment.Center,

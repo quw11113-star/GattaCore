@@ -5,8 +5,6 @@ import io.gatta.core.data.model.ReasoningEffort
 sealed interface AgentHomeAction {
     /** 把文本预填进输入框，不发送。用于安装后自动续接等外部注入。 */
     data class PrefillInput(val text: String) : AgentHomeAction
-    /** 切换本会话的渗透模式（带漏洞库 / 普通）。 */
-    data class PenetrationModeChanged(val enabled: Boolean) : AgentHomeAction
     data object LoadEarlierMessages : AgentHomeAction
     data class HistoryViewportChanged(val atLatest: Boolean) : AgentHomeAction
     data object RetryConversationLoad : AgentHomeAction
@@ -38,6 +36,8 @@ sealed interface AgentHomeAction {
     data object OpenSystemEnhance : AgentHomeAction
     data object OpenSettings : AgentHomeAction
     data object OpenBrowser : AgentHomeAction
+    data class OpenConversation(val conversationId: String) : AgentHomeAction
+    data object AcceptPendingHandoff : AgentHomeAction
     data object ExpandRunTrace : AgentHomeAction
 }
 

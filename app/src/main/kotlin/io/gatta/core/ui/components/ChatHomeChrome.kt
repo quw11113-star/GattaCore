@@ -68,6 +68,9 @@ import io.gatta.core.ui.model.TokenUsageUi
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 侧栏分区入口（保持既有枚举签名不变）。 */
@@ -91,13 +94,11 @@ internal fun latestUsage(messages: List<AgentChatMessageUi>): TokenUsageUi? =
 internal fun ChatMinimalHeader(
     conversationTitle: String,
     modelName: String,
-    penetrationMode: Boolean,
     usage: TokenUsageUi? = null,
     subagentRunning: Int = 0,
     subagentUnread: Int = 0,
     onOpenSubagentTasks: () -> Unit = {},
     onOpenDrawer: () -> Unit,
-    onTogglePenetration: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalInstrumentPalette.current
@@ -130,8 +131,7 @@ internal fun ChatMinimalHeader(
         Spacer(Modifier.width(8.dp))
         Column(
             modifier = Modifier
-                .weight(1f)
-                .clickable(onClick = onTogglePenetration),
+                .weight(1f),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             Text(
@@ -143,13 +143,9 @@ internal fun ChatMinimalHeader(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = modelName + " · " + if (penetrationMode) {
-                    stringResource(R.string.chat_mode_pentest)
-                } else {
-                    stringResource(R.string.chat_mode_normal)
-                },
+                text = modelName,
                 style = InstrumentType.monoCaption,
-                color = if (penetrationMode) palette.accent else palette.textSecondary,
+                color = palette.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -176,7 +172,6 @@ internal fun ChatHomeDrawer(
     conversations: List<ConversationSummaryUi>,
     selectedConversationId: String?,
     modelName: String,
-    penetrationMode: Boolean,
     currentNav: ChatDrawerNav,
     onDismiss: () -> Unit,
     onNewConversation: () -> Unit,
@@ -197,11 +192,15 @@ internal fun ChatHomeDrawer(
     BackHandler(enabled = visible, onBack = onDismiss)
 
     Box(Modifier.fillMaxSize()) {
-        AnimatedVisibility(visible, enter = fadeIn(tween(160)), exit = fadeOut(tween(120))) {
+        AnimatedVisibility(
+            visible,
+            enter = fadeIn(tween(240, easing = InstrumentMotion.Emphasized)),
+            exit = fadeOut(tween(180, easing = InstrumentMotion.EmphasizedAccelerate)),
+        ) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.56f))
+                    .background(Color.Black.copy(alpha = 0.42f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -212,8 +211,8 @@ internal fun ChatHomeDrawer(
 
         AnimatedVisibility(
             visible = visible,
-            enter = slideInHorizontally(tween(240)) { slideDirection * it },
-            exit = slideOutHorizontally(tween(190)) { slideDirection * it },
+            enter = slideInHorizontally(tween(320, easing = InstrumentMotion.Emphasized)) { slideDirection * it },
+            exit = slideOutHorizontally(tween(220, easing = InstrumentMotion.EmphasizedAccelerate)) { slideDirection * it },
             modifier = Modifier.align(Alignment.CenterStart),
         ) {
             BoxWithConstraints {
@@ -226,13 +225,30 @@ internal fun ChatHomeDrawer(
                     }
                 }
 
+                val drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
+                val wallpaperBackdrop = LocalWallpaperBackdrop.current
+                val drawerBgModifier = if (wallpaperBackdrop != null) {
+                    Modifier
+                        .textureBlur(
+                            backdrop = wallpaperBackdrop,
+                            shape = drawerShape,
+                            blurRadius = 28f,
+                            colors = BlurColors(
+                                blendColors = listOf(BlendColorEntry(palette.elevated)),
+                            ),
+                        )
+                        .border(0.75.dp, palette.lineStrong, drawerShape)
+                } else {
+                    Modifier.instrumentSurface(
+                        shape = drawerShape,
+                        elevation = InstrumentElevation.Overlay,
+                    )
+                }
                 Column(
                     modifier = Modifier
                         .width(panelWidth)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp))
-                        .background(palette.elevated)
-                        .border(0.75.dp, palette.lineStrong, RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp))
+                        .then(drawerBgModifier)
                         .statusBarsPadding()
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -497,9 +513,9 @@ internal fun ChatHomeDrawer(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (penetrationMode) "ENGINE · PENTEST" else "ACTIVE ENGINE",
+                                text = "ACTIVE ENGINE",
                                 style = InstrumentType.monoBadge,
-                                color = if (penetrationMode) palette.accent else palette.textMuted,
+                                color = palette.textMuted,
                             )
                             Text(
                                 text = modelName,
@@ -599,15 +615,17 @@ private fun InstrumentDrawerConversationRow(
     onDelete: () -> Unit,
 ) {
     val palette = LocalInstrumentPalette.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
+    val interactionSource = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .pressScale(interactionSource, pressedScale = 0.98f)
             .clip(shape)
-            .background(if (selected) palette.accentSoft else palette.surface.copy(alpha = 0.55f))
+            .background(if (selected) palette.elevated else palette.surface.copy(alpha = 0.50f))
             .border(
-                width = if (selected) 0.9.dp else 0.5.dp,
-                color = if (selected) palette.accent.copy(alpha = 0.65f) else palette.lineSubtle,
+                width = if (selected) 0.75.dp else 0.5.dp,
+                color = if (selected) palette.lineStrong else palette.lineSubtle,
                 shape = shape,
             )
             .drawBehind {
@@ -615,8 +633,8 @@ private fun InstrumentDrawerConversationRow(
                     val w = 2.5.dp.toPx()
                     drawLine(
                         color = palette.accent,
-                        start = Offset(w / 2f, 8.dp.toPx()),
-                        end = Offset(w / 2f, size.height - 8.dp.toPx()),
+                        start = Offset(w / 2f, 10.dp.toPx()),
+                        end = Offset(w / 2f, size.height - 10.dp.toPx()),
                         strokeWidth = w,
                     )
                 }
@@ -625,7 +643,12 @@ private fun InstrumentDrawerConversationRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(role = Role.Button, onClick = onOpen)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onOpen,
+                )
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {

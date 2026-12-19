@@ -1,32 +1,34 @@
-# Gatta Core 备份范围审计
+# GattaCore 备份范围审计
 
 本文件记录第二阶段对真实存储位置与安全边界的核对结果，供后续实现使用。此阶段不处理聊天背景 UI。
 
 ## 已确认的数据源
 
-- 主 Room 数据库：`databases/gatta.db`。会话、消息、上下文 checkpoint、角色、MCP server、Provider 与模型均在这里。
-- Settings DataStore：`datastore/gatta_settings.preferences_pb`（逻辑名称 `gatta_settings`）。保存 Provider/模型选择、Memory、外观和背景图设置。
-- 角色资产与角色记忆：现有 `CharacterBackupTransfer` 已随 legacy Gatta JSON 导出。
-- Gatta Core extensions：`files/gatta-core/extensions/`。
-- Gatta Core User Model：`files/gatta-core/user-model/`，只允许 `profile.json`、`evidence.jsonl`、`checkpoint`。
+- 主 Room 数据库：`databases/claude.db`。会话、消息、上下文 checkpoint、角色、MCP server、Provider 与模型均在这里。
+- Settings DataStore：`datastore/claude_settings.preferences_pb`（逻辑名称 `claude_settings`）。保存 Provider/模型选择、Memory、外观和背景图设置。
+- 角色资产与角色记忆：现有 `CharacterBackupTransfer` 已随 legacy GattaCore JSON 导出。
+- GattaCore extensions：`files/claude-core/extensions/`。
+- GattaCore User Model：`files/claude-core/user-model/`，只允许 `profile.json`、`evidence.jsonl`、`checkpoint`。
 - PermissionBroker：SharedPreferences `gatta_core_permissions`，仅允许 `grant:*` 与六个 `audit:last_*` 键。
+- GattaCore Gifts：SharedPreferences `claude_gifts`，仅允许 `proactive_enabled`、`quiet_hours_enabled`、`target_conversation_id`、`roll_history`。
 - 用户 Skills：`files/skills/<id>/`；内置 ID `self-improving-agent`、`skill-creator`、`skill-installer` 不进入用户技能备份。
-- 背景图文件：`files/background/`；启停、文件名和 scrim 由 `gatta_settings` / legacy 设置保存。
+- 背景图文件：`files/background/`；启停、文件名和 scrim 由 `claude_settings` / legacy 设置保存。
 
 ## 当前真实覆盖
 
-### `gatta.legacy-data`
+### `claude.legacy-data`
 
-现有 Gatta JSON 已真实覆盖：Provider/Model 的脱敏数据、会话、消息、checkpoint、当前会话状态、Agent Memory、角色、persona、角色头像、角色记忆，以及选中的 Provider/Model。API Key 会清空。
+现有 GattaCore JSON 已真实覆盖：Provider/Model 的脱敏数据、会话、消息、checkpoint、当前会话状态、Agent Memory、角色、persona、角色头像、角色记忆，以及选中的 Provider/Model。API Key 会清空。
 
 旧导入器使用 Room transaction，并恢复 Memory、角色资产和设置。旧 JSON 现在走独立预检/导入路径；v2 内嵌 legacy 数据在提交前额外创建当前状态快照，后续 Section 失败时使用旧导入器恢复快照。v2 导出的 legacy 数据会清空 API Key、自定义 Header/Body 与 OAuth 凭据；恢复后需要重新填写凭据。
 
 ### 可独立安全恢复
 
-- `gatta-core.extensions`
-- `gatta-core.user-model`
-- `gatta-core.permissions`（显式 key allowlist）
+- `claude-core.extensions`
+- `claude-core.user-model`
+- `claude-core.permissions`（显式 key allowlist）
 - `skills.user`
+- `claude.gifts`（显式 key allowlist）
 - `appearance.background`
 
 这些 section 使用文件树快照或 key 级 SharedPreferences 快照进行 rollback。

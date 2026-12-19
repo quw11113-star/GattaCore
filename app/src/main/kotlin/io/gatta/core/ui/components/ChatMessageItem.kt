@@ -218,12 +218,12 @@ internal fun ChatMessageItem(
     LaunchedEffect(message.id) { appeared = true }
     val entranceAlpha by animateFloatAsState(
         targetValue = if (appeared) 1f else 0f,
-        animationSpec = tween(durationMillis = 200),
+        animationSpec = tween(durationMillis = 280, easing = InstrumentMotion.Emphasized),
         label = "message-entrance-alpha",
     )
     val entranceOffset by animateDpAsState(
         targetValue = if (appeared) 0.dp else 8.dp,
-        animationSpec = tween(durationMillis = 240),
+        animationSpec = tween(durationMillis = 280, easing = InstrumentMotion.Emphasized),
         label = "message-entrance-offset",
     )
 

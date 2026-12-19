@@ -94,9 +94,16 @@ private class DetachedSubagentTaskWorker(
 ) : SubagentTaskWorker {
     private val appContext = context.applicationContext
     private val activeScopes = java.util.concurrent.ConcurrentHashMap<String, DetachedSubagentRunScope>()
+    private val activeRecorders = java.util.concurrent.ConcurrentHashMap<String, SubagentArtifactRecorder>()
+    private val activeQuestionRecorders = java.util.concurrent.ConcurrentHashMap<String, SubagentQuestionRecorder>()
+    private val latestOutputs = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     override suspend fun execute(task: SubagentTaskRecord, onProgress: (String) -> Unit): SubagentTaskOutcome {
-        val profile = SubagentProfile.resolve(task.subagentType)
+        val profile = SubagentProfile.resolve(
+            name = task.subagentType,
+            customRole = task.customRole,
+            customTools = task.customTools,
+        )
         val prefs = io.gatta.core.config.Prefs.localAgentPreferences()
         val permissions = io.gatta.core.agent.runtime.AgentRuntimePolicy.permissions(prefs)
         val selectedConfig = RuntimeConfigRepository.currentRuntimeConfig()
@@ -109,41 +116,16 @@ private class DetachedSubagentTaskWorker(
         )
         val conversationId = task.parentConversationKey
             .takeUnless { it.startsWith("run:") || it.startsWith(io.gatta.core.agent.runtime.AgentConversationIdentity.EXTERNAL_ARCHIVE_PREFIX) }
-        val skillIndexService = SkillRuntime.createIndexService(appContext)
-        val skillContext = SkillContext(
-            installedSkills = skillIndexService.listInstalledSkills()
-                .filter { SkillCompatibilityChecker.evaluate(it).available }
-                .filter { SkillScopeStore.isEnabled(appContext, conversationId, it.id) },
+        val assembledContext = io.gatta.core.agent.runtime.AgentToolEnvironmentFactory.assembleContext(
+            context = appContext,
+            conversationId = conversationId,
+            contextWindow = config.contextWindow,
+            logPrefix = "detached_subagent",
         )
-        val skillLoader = SkillRuntime.createLoader(appContext)
-        val skillResourceReader = SkillRuntime.createResourceReader(appContext)
-        val skillPackageInstaller = SkillRuntime.createPackageInstaller(appContext)
-        val githubSkillSource = PublicGitHubSkillSource(
-            cacheRoot = appContext.cacheDir,
-            baseClient = AgentHttpClient.client,
-        )
-        val memoryEnabled = runBlocking { AgentMemoryRepository.isEnabled() }
-        val memoryContext = if (memoryEnabled) {
-            runCatching {
-                ConversationMemoryPins.contextFor(
-                    conversationId = conversationId,
-                    snapshot = AgentMemoryRepository.snapshot(),
-                    contextWindow = config.contextWindow,
-                )
-            }.getOrElse {
-                AgentMemoryContextBuilder.empty(config.contextWindow)
-            }
-        } else AgentMemoryContext.DISABLED
         val memoryWritable = conversationId?.let { id ->
             runBlocking { GattaDatabase.get(appContext).conversationDao().conversation(id) }
                 ?.roleplayJson?.isBlank()
         } ?: true
-        val mcpSnapshot = runCatching { McpRunSnapshot.load() }.getOrElse { failure ->
-            AndroidAgentLogger.warnThrottled("detached_subagent_mcp_snapshot_failed") {
-                "Detached subagent MCP snapshot unavailable: type=${failure.javaClass.simpleName}"
-            }
-            McpRunSnapshot.EMPTY
-        }
         val environmentFactory = DetachedSubagentExecutionEnvironmentFactory(
             context = appContext,
             configProvider = { name ->
@@ -151,14 +133,12 @@ private class DetachedSubagentTaskWorker(
                 io.gatta.core.agent.runtime.AgentRuntimePolicy.constrain(selected, permissions)
             },
             capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
-            skillContext = skillContext,
-            memoryContext = memoryContext,
-            skillIndexService = skillIndexService,
-            skillLoader = skillLoader,
-            skillResourceReader = skillResourceReader,
-            githubSkillSource = githubSkillSource,
-            skillPackageInstaller = skillPackageInstaller,
-            mcpSnapshot = mcpSnapshot,
+            assembledContext = assembledContext,
+            permissionsProvider = {
+                io.gatta.core.agent.runtime.AgentRuntimePolicy.permissions(
+                    io.gatta.core.config.Prefs.localAgentPreferences(),
+                )
+            },
             browserRunId = "detached-${task.id}",
             memoryWritable = memoryWritable,
         )
@@ -167,6 +147,9 @@ private class DetachedSubagentTaskWorker(
             parentRunId = task.parentRunId,
         ) { event ->
             val snapshot = SubagentActivitySnapshot.decode(event.snapshotJson)
+            if (snapshot != null && snapshot.output.isNotBlank()) {
+                latestOutputs[task.id] = snapshot.output
+            }
             io.gatta.core.agent.runtime.BackgroundLiveMonitorHub.upsertSubagent(
                 taskId = task.id,
                 conversationKey = task.parentConversationKey,
@@ -179,7 +162,11 @@ private class DetachedSubagentTaskWorker(
             )
             onProgress(snapshot?.currentAction ?: "后台任务正在执行")
         }
+        val recorder = SubagentArtifactRecorder()
+        val questionRecorder = SubagentQuestionRecorder()
         activeScopes[task.id] = scope
+        activeRecorders[task.id] = recorder
+        activeQuestionRecorders[task.id] = questionRecorder
         // 落盘历史存在时，先把会话装回内存，再以 resume 方式接着跑——这是「换对话/重启后续跑」的落点。
         val resumedId = if (task.resumeHistoryJson.isNotBlank() && task.resumeHistoryJson != "[]") {
             val restored = AgentConversationCodec.decodeTranscript(task.resumeHistoryJson)
@@ -225,6 +212,8 @@ private class DetachedSubagentTaskWorker(
                         name = "subagent",
                         argumentsJson = arguments,
                     ),
+                    artifactRecorder = recorder,
+                    questionRecorder = questionRecorder,
                 )
             }
             val body = JSONObject(result.content)
@@ -242,12 +231,38 @@ private class DetachedSubagentTaskWorker(
                 } else {
                     "预设 ${profile.name}，模型 $modelLabel"
                 }
-                throw SubagentTaskFailure("$reason（$where）", history)
+                val partialOutput = body.optString("partial_output").ifBlank { partialOutput(task.id) }
+                throw SubagentTaskFailure("$reason（$where）", history, partialOutput)
             }
-            val summary = body.optString("summary").ifBlank { "子任务已完成" }
+            val summary = body.optString("summary").ifBlank {
+                val q = questionRecorder.latest()
+                SubagentDelivery.compose(
+                    SubagentDelivery.fallbackReport(latestOutputs[task.id].orEmpty(), recorder.snapshot(), q),
+                    recorder.snapshot(),
+                    q,
+                )
+            }
             SubagentTaskOutcome(output = summary, historyJson = history)
         } finally {
             activeScopes.remove(task.id, scope)
+            activeRecorders.remove(task.id, recorder)
+            activeQuestionRecorders.remove(task.id, questionRecorder)
+            latestOutputs.remove(task.id)
+        }
+    }
+
+    override fun partialOutput(taskId: String): String {
+        val text = latestOutputs[taskId].orEmpty()
+        val files = activeRecorders[taskId]?.snapshot().orEmpty()
+        val question = activeQuestionRecorders[taskId]?.latest()
+        val hasFilesHeader = text.contains(SubagentDelivery.FILES_HEADER)
+        val hasQuestionHeader = text.contains(SubagentDelivery.QUESTION_HEADER)
+        return if (hasFilesHeader || (question == null && files.isEmpty())) {
+            text
+        } else if (hasQuestionHeader) {
+            SubagentDelivery.compose(text, files)
+        } else {
+            SubagentDelivery.compose(text, files, question)
         }
     }
 

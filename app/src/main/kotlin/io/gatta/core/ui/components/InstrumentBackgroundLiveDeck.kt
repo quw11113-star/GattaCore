@@ -131,8 +131,8 @@ internal fun InstrumentBackgroundLiveDeck(
     AnimatedVisibility(
         visible = hasAny,
         modifier = modifier,
-        enter = fadeIn(tween(180)) + expandVertically(tween(220)),
-        exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
+        enter = fadeIn(tween(200, easing = InstrumentMotion.Emphasized)) + expandVertically(tween(240, easing = InstrumentMotion.Emphasized)),
+        exit = fadeOut(tween(140, easing = InstrumentMotion.EmphasizedAccelerate)) + shrinkVertically(tween(180, easing = InstrumentMotion.EmphasizedAccelerate)),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -147,7 +147,7 @@ internal fun InstrumentBackgroundLiveDeck(
             if (liveSubagents.isEmpty() && visibleJobs.size > 1) {
                 Text(
                     text = stringResource(R.string.chat_live_clear_all),
-                    style = InstrumentType.monoCaption.copy(fontSize = 10.sp),
+                    style = InstrumentType.caption.copy(fontSize = 10.5.sp),
                     color = LocalInstrumentPalette.current.textMuted,
                     modifier = Modifier
                         .align(Alignment.End)
@@ -225,12 +225,10 @@ private fun LiveSubagentStripCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.surface.copy(alpha = 0.94f))
-            .border(
-                width = 0.75.dp,
-                color = if (item.isRunning) palette.accent.copy(alpha = 0.55f) else palette.lineStrong,
-                shape = RoundedCornerShape(14.dp),
+            .instrumentSurface(
+                shape = RoundedCornerShape(16.dp),
+                elevation = InstrumentElevation.Raised,
+                borderColor = if (item.isRunning) palette.accent.copy(alpha = 0.55f) else null,
             )
             .clickable(onClick = onInspect)
             .padding(horizontal = 11.dp, vertical = 8.dp),
@@ -289,7 +287,7 @@ private fun LiveSubagentStripCard(
 
             Text(
                 text = liveLine,
-                style = InstrumentType.monoCaption.copy(fontSize = 11.sp),
+                style = InstrumentType.caption.copy(fontSize = 11.sp),
                 color = if (failed && !item.isRunning) StatusError else palette.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -401,12 +399,10 @@ private fun LiveBackgroundJobStripCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.surface.copy(alpha = 0.94f))
-            .border(
-                width = 0.75.dp,
-                color = if (job.running) palette.accent.copy(alpha = 0.55f) else palette.lineStrong,
-                shape = RoundedCornerShape(14.dp),
+            .instrumentSurface(
+                shape = RoundedCornerShape(16.dp),
+                elevation = InstrumentElevation.Raised,
+                borderColor = if (job.running) palette.accent.copy(alpha = 0.55f) else null,
             ),
     ) {
         Row(
@@ -525,8 +521,8 @@ private fun LiveBackgroundJobStripCard(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-            exit = fadeOut(tween(110)) + shrinkVertically(tween(150)),
+            enter = InstrumentMotion.expandVertical(),
+            exit = InstrumentMotion.collapseVertical(),
         ) {
             Column(
                 modifier = Modifier

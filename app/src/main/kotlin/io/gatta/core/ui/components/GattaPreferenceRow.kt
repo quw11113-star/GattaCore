@@ -153,8 +153,8 @@ internal fun GattaPreferenceRow(
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = summary,
-                                style = InstrumentType.monoCaption.copy(
-                                    fontSize = 11.sp,
+                                style = InstrumentType.caption.copy(
+                                    fontSize = 11.5.sp,
                                     lineHeight = 16.sp,
                                 ),
                                 color = if (enabled) summaryColor.color else summaryColor.disabledColor,

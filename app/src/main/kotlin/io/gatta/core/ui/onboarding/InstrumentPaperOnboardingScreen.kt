@@ -4,6 +4,7 @@ import io.gatta.core.R
 import androidx.compose.ui.res.stringResource
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -41,6 +42,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,10 +55,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -72,6 +80,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import io.gatta.core.ui.components.InstrumentMotion
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 
 /**
@@ -85,6 +95,7 @@ data class OnboardingResult(
     val runtimeMode: String,
     val distro: String,
     val enabledTools: Set<String>,
+    val darkSurface: Boolean = false,
 )
 
 private data class PaperPalette(
@@ -146,6 +157,30 @@ private val InkDarkPalette = PaperPalette(
     catF3 = Color(0xFF171A21),
     catStroke = Color(0xFFD6D0C4),
 )
+
+private fun Modifier.paperRaisedCard(
+    p: PaperPalette,
+    shape: Shape,
+    borderColor: Color = p.hairline,
+    borderWidth: androidx.compose.ui.unit.Dp = 0.75.dp,
+): Modifier {
+    val isDark = p === InkDarkPalette
+    val shadowColor = if (isDark) Color.Black else Color(0xFF3B2F20)
+    val shadowAlpha = if (isDark) 0.55f else 0.10f
+    val highlightColor = if (isDark) Color(0x1AFFFFFF) else Color(0xD9FFFFFF)
+    return this
+        .dropShadow(
+            shape,
+            Shadow(radius = 2.dp, color = shadowColor, offset = DpOffset(0.dp, 1.dp), alpha = shadowAlpha * 0.5f),
+        )
+        .dropShadow(
+            shape,
+            Shadow(radius = 16.dp, color = shadowColor, offset = DpOffset(0.dp, 4.dp), alpha = shadowAlpha * 0.6f),
+        )
+        .clip(shape)
+        .background(p.elevated)
+        .border(borderWidth, Brush.verticalGradient(listOf(highlightColor, borderColor)), shape)
+}
 
 private data class ProviderPreset(
     val key: String,
@@ -305,14 +340,15 @@ fun InstrumentPaperOnboardingScreen(
                     .weight(1f)
                     .fillMaxWidth(),
                 transitionSpec = {
-                    val forward = targetState >= initialState
-                    if (forward) {
-                        (slideInHorizontally(tween(300)) { it / 6 } + fadeIn(tween(260)))
-                            .togetherWith(slideOutHorizontally(tween(260)) { -it / 6 } + fadeOut(tween(200)))
-                    } else {
-                        (slideInHorizontally(tween(300)) { -it / 6 } + fadeIn(tween(260)))
-                            .togetherWith(slideOutHorizontally(tween(260)) { it / 6 } + fadeOut(tween(200)))
-                    }
+                    val dir = if (targetState >= initialState) 1 else -1
+                    (fadeIn(tween(210, delayMillis = 90, easing = InstrumentMotion.EmphasizedDecelerate)) +
+                        slideInHorizontally(tween(320, easing = InstrumentMotion.Emphasized)) {
+                            (it * 0.08f * dir).toInt()
+                        }) togetherWith
+                        (fadeOut(tween(90, easing = InstrumentMotion.EmphasizedAccelerate)) +
+                            slideOutHorizontally(tween(320, easing = InstrumentMotion.Emphasized)) {
+                                (-it * 0.08f * dir).toInt()
+                            }) using SizeTransform(clip = false)
                 },
                 label = "onboarding_step_transition",
             ) { currentStep ->
@@ -388,6 +424,7 @@ fun InstrumentPaperOnboardingScreen(
                                     runtimeMode = runtimeMode,
                                     distro = distro,
                                     enabledTools = emptySet(),
+                                    darkSurface = isDark,
                                 ),
                             )
                         },
@@ -680,9 +717,12 @@ private fun Step2EtaAndGpl(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(p.elevated)
-                    .border(1.dp, if (isExp) p.accent.copy(alpha = 0.45f) else p.hairline, RoundedCornerShape(12.dp))
+                    .paperRaisedCard(
+                        p = p,
+                        shape = RoundedCornerShape(12.dp),
+                        borderColor = if (isExp) p.accent.copy(alpha = 0.45f) else p.hairline,
+                        borderWidth = 0.75.dp,
+                    )
                     .clickable { expandedLayer = idx }
                     .padding(12.dp),
             ) {
@@ -704,9 +744,12 @@ private fun Step2EtaAndGpl(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(13.dp))
-                .background(p.elevated)
-                .border(1.dp, p.hairlineStrong, RoundedCornerShape(13.dp))
+                .paperRaisedCard(
+                    p = p,
+                    shape = RoundedCornerShape(13.dp),
+                    borderColor = p.hairlineStrong,
+                    borderWidth = 0.75.dp,
+                )
                 .padding(13.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
@@ -767,7 +810,14 @@ private fun Step2EtaAndGpl(
                     .border(1.5.dp, if (checked) p.accent else p.hairlineStrong, RoundedCornerShape(5.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                if (checked) Text("✓", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                if (checked) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(12.dp),
+                        tint = Color.White,
+                    )
+                }
             }
             Text(
                 text = stringResource(R.string.onb_license_ack),
@@ -1006,7 +1056,14 @@ private fun Step4RuntimeMode(
                             .border(1.5.dp, if (on) p.accent else p.hairlineStrong, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (on) Text("✓", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        if (on) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(11.dp),
+                                tint = Color.White,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -1496,9 +1553,12 @@ private fun Step6Receipt(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(p.elevated)
-                .border(1.dp, p.hairlineStrong, RoundedCornerShape(16.dp))
+                .paperRaisedCard(
+                    p = p,
+                    shape = RoundedCornerShape(16.dp),
+                    borderColor = p.hairlineStrong,
+                    borderWidth = 0.75.dp,
+                )
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

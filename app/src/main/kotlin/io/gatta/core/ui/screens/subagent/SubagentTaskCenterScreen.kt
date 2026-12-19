@@ -1,6 +1,8 @@
 package io.gatta.core.ui.screens.subagent
 
 import io.gatta.core.AppStrings
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -16,9 +18,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.gatta.core.R
 import io.gatta.core.ui.components.InstrumentCard
+import io.gatta.core.ui.components.InstrumentElevation
 import io.gatta.core.ui.components.InstrumentHairlineSweep
 import io.gatta.core.ui.components.InstrumentPrimaryButton
 import io.gatta.core.ui.components.InstrumentSectionHeader
@@ -43,6 +48,9 @@ import io.gatta.core.ui.components.InstrumentSubpageTopBar
 import io.gatta.core.ui.components.InstrumentTaskProgressCard
 import io.gatta.core.ui.components.InstrumentType
 import io.gatta.core.ui.components.LocalInstrumentPalette
+import io.gatta.core.ui.components.canvasBrush
+import io.gatta.core.ui.components.instrumentSurface
+import io.gatta.core.ui.components.verticalEdgeFade
 import io.gatta.core.ui.model.SubagentTaskStatusUi
 import io.gatta.core.ui.model.SubagentTaskUi
 import io.gatta.core.ui.model.SubagentTasksUiState
@@ -66,22 +74,31 @@ internal fun SubagentTaskCenterScreen(
         else -> state.tasks
     }
 
+    val bgModifier = palette.canvasBrush()?.let { Modifier.background(it) } ?: Modifier.background(palette.canvas)
+    val listState = rememberLazyListState()
+    val topBarElevated by remember(listState) { derivedStateOf { listState.canScrollBackward } }
+    val hasMoreBelow by remember(listState) { derivedStateOf { listState.canScrollForward } }
+    val topFade by animateFloatAsState(if (topBarElevated) 1f else 0f, tween(160), label = "subagentListTopEdge")
+    val bottomFade by animateFloatAsState(if (hasMoreBelow) 1f else 0f, tween(160), label = "subagentListBottomEdge")
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.canvas),
+            .then(bgModifier),
     ) {
         InstrumentSubpageTopBar(
             title = stringResource(R.string.route_task_center),
             subtitle = "${activeTasks.size} RUNNING · ${resultTasks.size} DONE",
+            elevated = topBarElevated,
             onBack = onBack,
         )
 
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .verticalEdgeFade(top = { topFade }, bottom = { bottomFade }, edgeHeight = 28.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -112,7 +129,7 @@ internal fun SubagentTaskCenterScreen(
                         ) {
                             Text(
                                 text = AppStrings.get(R.string.stcs_000),
-                                style = InstrumentType.monoBody,
+                                style = InstrumentType.label,
                                 color = palette.textMuted,
                             )
                         }
@@ -156,14 +173,21 @@ internal fun SubagentTaskDetailScreen(
 ) {
     val palette = LocalInstrumentPalette.current
 
+    val bgModifier = palette.canvasBrush()?.let { Modifier.background(it) } ?: Modifier.background(palette.canvas)
+    val detailListState = rememberLazyListState()
+    val detailTopBarElevated by remember(detailListState) { derivedStateOf { detailListState.canScrollBackward } }
+    val detailHasMoreBelow by remember(detailListState) { derivedStateOf { detailListState.canScrollForward } }
+    val detailTopFade by animateFloatAsState(if (detailTopBarElevated) 1f else 0f, tween(160), label = "subagentDetailTopEdge")
+    val detailBottomFade by animateFloatAsState(if (detailHasMoreBelow) 1f else 0f, tween(160), label = "subagentDetailBottomEdge")
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.canvas),
+            .then(bgModifier),
     ) {
         InstrumentSubpageTopBar(
             title = stringResource(R.string.subagent_task_detail_title),
             subtitle = task?.subagentType?.uppercase(),
+            elevated = detailTopBarElevated,
             onBack = onBack,
         )
 
@@ -171,7 +195,7 @@ internal fun SubagentTaskDetailScreen(
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
                     text = stringResource(R.string.subagent_task_not_found),
-                    style = InstrumentType.monoBody,
+                    style = InstrumentType.label,
                     color = palette.textMuted,
                 )
             }
@@ -179,24 +203,24 @@ internal fun SubagentTaskDetailScreen(
         }
 
         LazyColumn(
+            state = detailListState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .verticalEdgeFade(top = { detailTopFade }, bottom = { detailBottomFade }, edgeHeight = 28.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "overview") {
-                val shape = RoundedCornerShape(16.dp)
+                val shape = RoundedCornerShape(18.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(shape)
-                        .background(palette.surface)
-                        .border(
-                            width = if (task.status.isActive) 1.dp else 0.75.dp,
-                            color = if (task.status.isActive) palette.accent else palette.lineSubtle,
+                        .instrumentSurface(
                             shape = shape,
+                            elevation = InstrumentElevation.Raised,
+                            borderColor = if (task.status.isActive) palette.accent.copy(alpha = 0.55f) else null,
                         ),
                 ) {
                     InstrumentHairlineSweep(active = task.status.isActive)
@@ -298,12 +322,10 @@ private fun InstrumentTaskLogBlock(
                 color = bodyColor ?: palette.textPrimary,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.code)
-                    .border(
-                        width = 0.75.dp,
-                        color = if (accent) palette.accent.copy(alpha = 0.55f) else palette.lineSubtle,
-                        shape = RoundedCornerShape(14.dp),
+                    .instrumentSurface(
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = InstrumentElevation.Raised,
+                        borderColor = if (accent) palette.accent.copy(alpha = 0.45f) else null,
                     )
                     .padding(14.dp),
             )

@@ -3,6 +3,12 @@ package io.gatta.core.ui.pages.providers
 import io.gatta.core.AppStrings
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,6 +38,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,8 +67,10 @@ import io.gatta.core.data.repository.RemoteModelFetcher
 import io.gatta.core.data.repository.RuntimeConfigRepository
 import io.gatta.core.ui.components.GattaOverlayDialog
 import io.gatta.core.ui.components.InstrumentCard
+import io.gatta.core.ui.components.InstrumentElevation
 import io.gatta.core.ui.components.InstrumentGroupedList
 import io.gatta.core.ui.components.InstrumentHairlineDivider
+import io.gatta.core.ui.components.InstrumentMotion
 import io.gatta.core.ui.components.InstrumentSecondaryButton
 import io.gatta.core.ui.components.InstrumentSectionHeader
 import io.gatta.core.ui.components.InstrumentSettingRow
@@ -70,7 +80,10 @@ import io.gatta.core.ui.components.InstrumentTextFieldBox
 import io.gatta.core.ui.components.InstrumentType
 import io.gatta.core.ui.components.LocalInstrumentPalette
 import io.gatta.core.ui.components.MiuixDialogActions
+import io.gatta.core.ui.components.canvasBrush
+import io.gatta.core.ui.components.instrumentSurface
 import io.gatta.core.ui.components.navigationSearchMatches
+import io.gatta.core.ui.components.verticalEdgeFade
 import io.gatta.core.ui.model.formatCompactTokenCount
 import io.gatta.core.ui.navigation.AppRoute
 import io.gatta.core.ui.navigation.NewProviderType
@@ -161,19 +174,26 @@ internal fun ModelProviderListScreen(
         }
     }
 
+    val bgModifier = palette.canvasBrush()?.let { Modifier.background(it) } ?: Modifier.background(palette.canvas)
+    val listState = rememberLazyListState()
+    val topBarElevated by remember(listState) { derivedStateOf { listState.canScrollBackward } }
+    val hasMoreBelow by remember(listState) { derivedStateOf { listState.canScrollForward } }
+    val topFade by animateFloatAsState(if (topBarElevated) 1f else 0f, tween(160), label = "providersTopEdge")
+    val bottomFade by animateFloatAsState(if (hasMoreBelow) 1f else 0f, tween(160), label = "providersBottomEdge")
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.canvas),
+            .then(bgModifier),
     ) {
         InstrumentSubpageTopBar(
             title = "MODEL PROVIDERS",
             subtitle = "${providers.count { it.isEnabled }} ENABLED · ${providers.size} TOTAL",
+            elevated = topBarElevated,
             onBack = onBack,
             rightAction = {
                 Text(
                     text = if (showAddOptions) AppStrings.get(R.string.mpls_000) else AppStrings.get(R.string.mpls_001),
-                    style = InstrumentType.monoBody.copy(fontWeight = FontWeight.SemiBold),
+                    style = InstrumentType.label.copy(fontWeight = FontWeight.SemiBold),
                     color = palette.accent,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -185,10 +205,12 @@ internal fun ModelProviderListScreen(
         )
 
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .verticalEdgeFade(top = { topFade }, bottom = { bottomFade }, edgeHeight = 28.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -238,7 +260,11 @@ internal fun ModelProviderListScreen(
             }
 
             item(key = "add_panel") {
-                AnimatedVisibility(visible = showAddOptions) {
+                AnimatedVisibility(
+                    visible = showAddOptions,
+                    enter = expandVertically(tween(220, easing = InstrumentMotion.Emphasized)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(180, easing = InstrumentMotion.EmphasizedAccelerate)) + fadeOut(tween(120)),
+                ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         InstrumentSectionHeader(title = AppStrings.get(R.string.mpls_003))
                         InstrumentGroupedList {
@@ -337,7 +363,7 @@ internal fun ModelProviderListScreen(
                         ) {
                             Text(
                                 text = stringResource(if (searching) R.string.provider_no_matches else R.string.provider_empty),
-                                style = InstrumentType.monoBody,
+                                style = InstrumentType.label,
                                 color = palette.textMuted,
                             )
                         }
@@ -392,18 +418,16 @@ private fun InstrumentProviderCard(
     val enabledModels = remember(provider.models) {
         provider.models.filter { it.isEnabled }.sortedBy { it.sortOrder }
     }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer { alpha = if (provider.isEnabled) 1f else 0.62f }
-            .clip(shape)
-            .background(palette.surface)
-            .border(
-                width = if (isSelectedProvider) 1.dp else 0.75.dp,
-                color = if (isSelectedProvider) palette.accent else palette.lineSubtle,
+            .instrumentSurface(
                 shape = shape,
+                elevation = InstrumentElevation.Raised,
+                borderColor = if (isSelectedProvider) palette.accent.copy(alpha = 0.6f) else null,
             )
             .combinedClickable(onClick = onOpenDetail, onLongClick = onLongDelete)
             .padding(14.dp),
@@ -456,7 +480,7 @@ private fun InstrumentProviderCard(
             } else {
                 Text(
                     text = stringResource(R.string.provider_nav_use),
-                    style = InstrumentType.monoCaption.copy(fontWeight = FontWeight.SemiBold),
+                    style = InstrumentType.caption.copy(fontWeight = FontWeight.SemiBold),
                     color = palette.accent,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -483,7 +507,7 @@ private fun InstrumentProviderCard(
                     enabledModels.size,
                     enabledModels.size,
                 ) + if (enabledModels.isNotEmpty()) (if (modelsExpanded) " ▴" else " ▾") else "",
-                style = InstrumentType.monoCaption,
+                style = InstrumentType.caption,
                 color = palette.textSecondary,
                 modifier = Modifier
                     .clickable(enabled = enabledModels.isNotEmpty(), onClick = onToggleModels)
@@ -495,7 +519,7 @@ private fun InstrumentProviderCard(
             ) {
                 Text(
                     text = pingStatus ?: AppStrings.get(R.string.mpls_006),
-                    style = InstrumentType.monoCaption.copy(fontWeight = FontWeight.SemiBold),
+                    style = InstrumentType.caption.copy(fontWeight = FontWeight.SemiBold),
                     color = when {
                         pinging -> palette.accent
                         pingStatus?.startsWith("ERR") == true -> palette.accent
@@ -508,14 +532,18 @@ private fun InstrumentProviderCard(
                 )
                 Text(
                     text = AppStrings.get(R.string.mpls_007),
-                    style = InstrumentType.monoCaption.copy(fontWeight = FontWeight.SemiBold),
+                    style = InstrumentType.caption.copy(fontWeight = FontWeight.SemiBold),
                     color = palette.textPrimary,
                     modifier = Modifier.clickable(onClick = onOpenDetail),
                 )
             }
         }
 
-        AnimatedVisibility(visible = modelsExpanded && enabledModels.isNotEmpty()) {
+        AnimatedVisibility(
+            visible = modelsExpanded && enabledModels.isNotEmpty(),
+            enter = expandVertically(tween(220, easing = InstrumentMotion.Emphasized)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(180, easing = InstrumentMotion.EmphasizedAccelerate)) + fadeOut(tween(120)),
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 enabledModels.take(12).forEach { model ->
                     ProviderModelQuickRow(
@@ -528,7 +556,7 @@ private fun InstrumentProviderCard(
                 if (enabledModels.size > 12) {
                     Text(
                         text = AppStrings.get(R.string.mpls_008, enabledModels.size),
-                        style = InstrumentType.monoCaption,
+                        style = InstrumentType.caption,
                         color = palette.accent,
                         modifier = Modifier
                             .fillMaxWidth()

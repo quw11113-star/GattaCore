@@ -29,6 +29,7 @@ import io.gatta.core.data.model.SpeechSettings
 import io.gatta.core.ui.components.GattaArrowPreference
 import io.gatta.core.ui.components.GattaOverlayDropdownPreference
 import io.gatta.core.ui.components.GattaPreference
+import io.gatta.core.ui.components.LocalInstrumentPalette
 import io.gatta.core.ui.components.GattaPreferenceColors
 import io.gatta.core.ui.components.GattaPreferenceGroup
 import io.gatta.core.ui.components.GattaPreferenceGroupTitle
@@ -263,11 +264,12 @@ private fun LocalAsrDownloadProgressView(label: String, fraction: Float?, receiv
             summary = if (percent == null) amount else context.getString(R.string.speech_model_progress_percent, percent, formatAsrBytes(received), formatAsrBytes(total)),
             enabled = false,
         )
+        val palette = LocalInstrumentPalette.current
         Box(
-            modifier = Modifier.fillMaxWidth().height(8.dp).background(Color(0x332E6CF6), RoundedCornerShape(4.dp)),
+            modifier = Modifier.fillMaxWidth().height(8.dp).background(palette.accentSoft, RoundedCornerShape(4.dp)),
         ) {
             if (fraction != null) {
-                Box(modifier = Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(8.dp).background(Color(0xFF2E6CF6), RoundedCornerShape(4.dp)))
+                Box(modifier = Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(8.dp).background(palette.accent, RoundedCornerShape(4.dp)))
             } else {
                 top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator(modifier = Modifier.fillMaxWidth())
             }

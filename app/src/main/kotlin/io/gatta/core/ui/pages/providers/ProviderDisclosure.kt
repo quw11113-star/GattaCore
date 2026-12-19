@@ -1,6 +1,8 @@
 package io.gatta.core.ui.pages.providers
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import io.gatta.core.ui.components.InstrumentMotion
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -19,7 +21,11 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun ProviderDisclosure(title: String, summary: String?, expanded: Boolean, onClick: () -> Unit) {
-    val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "provider-disclosure")
+    val rotation by animateFloatAsState(
+        if (expanded) 180f else 0f,
+        animationSpec = tween(200, easing = InstrumentMotion.Emphasized),
+        label = "provider-disclosure",
+    )
     val state = stringResource(if (expanded) R.string.nav_expanded else R.string.nav_collapsed)
     GattaPreference(
         title = title,
