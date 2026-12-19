@@ -1,22 +1,46 @@
 # GattaCore 发布流程
 
-## 配置签名 Secrets
+仓库包含两套发布工作流，按需选用：
 
-发布证书和密码不得提交到 Git。首次使用前，在仓库的
-`Settings > Secrets and variables > Actions` 中添加：
+1. **`publish-release.yml`（当前主用）**：在本地或手机构建并提交预打包 APK 到 `release-assets/GattaCore-v<版本>.apk`（以及同步 `pc-agent/GattaCore-PCAgent-Setup.exe` 与 `pc-agent/SHA256SUMS`），推送 `v<版本>` 标签后自动创建正式 Release 并挂载同名 APK。
+2. **`android-release.yml`（CI 构建与签名草稿）**：在 GitHub Actions 配置签名 Secrets 后，推送 `main` / `v*` 标签或手动触发时并行执行 Lint/单测并构建已签名 Release APK，推送标签时生成 Release 草稿。
+
+---
+
+## 一、主用发版流程（`publish-release.yml`）
+
+1. 在 `app/build.gradle.kts` 中递增 `versionCode`（`yyyyMMdd` + 当日两位序号）与 `versionName`（例如 `3.11.230`）。
+2. 构建 APK 与 Windows PC Agent 安装程序（详见 [BUILD_GUIDE.md](../BUILD_GUIDE.md)），并放入对应目录：
+   - `release-assets/GattaCore-v3.11.230.apk`（文件名必须与标签完全一致）
+   - `pc-agent/GattaCore-PCAgent-Setup.exe`
+   - `pc-agent/SHA256SUMS`（格式：`<小写 SHA-256>  pc-agent/GattaCore-PCAgent-Setup.exe`）
+3. 提交（二进制文件被 `.gitignore` 忽略，需 `git add -f`）、打附注标签并推送：
+
+```bash
+git add -A
+git add -f release-assets/GattaCore-v3.11.230.apk pc-agent/GattaCore-PCAgent-Setup.exe pc-agent/SHA256SUMS
+git commit -m "release: v3.11.230"
+git tag -a v3.11.230 -m "Gatta Core v3.11.230"
+git push origin main
+git push origin v3.11.230
+```
+
+4. 推送标签后，`Publish Release` 工作流校验 `release-assets/GattaCore-<tag>.apk` 存在并创建正式 Release。
+
+---
+
+## 二、CI 签名构建与草稿流程（`android-release.yml`）
+
+### 配置签名 Secrets
+
+发布证书和密码不得提交到 Git。在仓库的 `Settings > Secrets and variables > Actions` 中添加：
 
 - `GATTA_RELEASE_KEYSTORE_BASE64`：发布证书的 Base64 文本
 - `GATTA_RELEASE_STORE_PASSWORD`：KeyStore 密码
 - `GATTA_RELEASE_KEY_ALIAS`：Key alias
 - `GATTA_RELEASE_KEY_PASSWORD`：Key 密码
 
-macOS 可以用下面的命令复制证书的 Base64 文本：
-
-```bash
-base64 < /path/to/gatta-release.jks | tr -d '\n' | pbcopy
-```
-
-也可以使用 GitHub CLI。密码类 Secret 不要直接写在命令参数中，运行命令后按提示输入：
+也可以使用 GitHub CLI 配置：
 
 ```bash
 base64 < /path/to/gatta-release.jks | gh secret set GATTA_RELEASE_KEYSTORE_BASE64
@@ -25,46 +49,15 @@ gh secret set GATTA_RELEASE_KEY_ALIAS
 gh secret set GATTA_RELEASE_KEY_PASSWORD
 ```
 
-## PR 检查
+### PR 检查
 
-指向 `main` 的 Pull Request 会触发 `PR Check`，依次执行 Lint、单元测试和 Debug 构建，
-失败时上传检查报告。该工作流不读取任何 Secrets，来自 fork 的 PR 需要维护者在 PR 页面
-批准后才会运行，批准前请重点检查 `.github/` 下的改动。
+指向 `main` 的 Pull Request 会触发 `PR Check`，依次执行 Lint、单元测试和 Debug 构建，失败时上传检查报告。该工作流不读取任何 Secrets，来自 fork 的 PR 需维护者批准后才会运行。
 
-`main` 分支通过仓库规则集要求 `Lint / Test / Debug Build` 检查通过后才能合并。
-修改该 job 名称时需同步更新规则集。
+`main` 分支规则集要求 `Lint / Test / Debug Build` 检查通过后才能合并；修改该 job 名称时需同步更新规则集。
 
-## 构建与发布
+### 自动构建与草稿核对
 
-以下情况会在同一次工作流中生成 Debug APK 和经过签名验证的 Release APK，
-并作为两个可直接下载的 Actions Artifact 保存 14 天：
+向 `main` 推送提交、推送 `v*` 标签或手动运行 `Actions > GattaCore Build` 时，会并行执行 Lint/单测并产出 Debug 与已签名 Release APK（作为 Artifact 保存 14 天）。
 
-- 向 `main` 推送提交
-- 推送 `v*` 标签
-- 在 GitHub 的 `Actions > GattaCore Build` 中手动运行
-
-同一工作流会并行执行 Lint 与单元测试。检查失败不影响 APK 上传，但推送标签时不会创建
-Release 草稿。
-
-非标签构建会在版本名后追加 SemVer 构建元数据 `+<短提交号>`，例如 `GattaCore-v3.11.226+a1b2c3d.apk`，
-用于区分同一版本号下的不同构建；只有标签构建产出不带后缀的正式版本名。Actions Artifact
-需要登录才能下载且到期失效，仅供开发测试，面向用户的分发只使用 GitHub Releases。
-
-推送 `v*` 标签时，工作流还会创建一个只附带 Release APK 的 GitHub Release 草稿，
-说明预填自动生成的变更列表。草稿不会被应用内更新检查读到，发布始终由维护者手动完成。
-
-正式发布前先更新 `versionCode` 和 `versionName`，然后创建与
-`versionName` 对应的标签。`versionCode` 使用 `yyyyMMdd` 加两位当日序号，
-只能递增，否则已安装用户无法覆盖升级。推送标签时，工作流会校验标签与 `versionName`
-一致，不一致时构建失败。例如发布 `2.2.2`：
-
-```bash
-git tag v2.2.2
-git push origin v2.2.2
-```
-
-标签推送后，等待 `GattaCore Build` 工作流完成，然后：
-
-1. 在仓库的 `Releases` 中打开 `vX.Y.Z` 草稿，确认附件为 `GattaCore-vX.Y.Z.apk`。
-2. 改写发布说明。
-3. 检查版本、说明和附件后，由维护者手动发布。
+- 非标签构建在版本名后追加 `+<短提交号>`（例如 `GattaCore-v3.11.230+a1b2c3d.apk`）；仅标签构建产出纯净版本名。
+- 推送 `v*` 标签时校验标签等于 `v<versionName>`，检查通过后创建 Release 草稿，待维护者改写说明并手动发布。

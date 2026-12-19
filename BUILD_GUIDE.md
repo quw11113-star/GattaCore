@@ -8,7 +8,7 @@
 
 | 参数 | 值 |
 |------|----|
-| compileSdk | 37 (Android 16) |
+| compileSdk | 37 |
 | minSdk | 33 (Android 13) |
 | targetSdk | 37 |
 | NDK | 30.0.16248370 |
@@ -48,13 +48,13 @@
   - 为什么需要这个版本：AGP 9.4.1 需要配套的 Studio 版本
 
 - **Android SDK** (通过 Android Studio SDK Manager 安装)
-  - SDK Platform：**Android 16 (API 37)**（compileSdk 37 必须）
-  - SDK Build-Tools：**37.0.0** 或最新
+  - SDK Platform：**API 37**（`compileSdk = 37` 必须）
+  - SDK Build-Tools：**36.0.0 / 37.0.0** 或最新
   - NDK：**30.0.16248370**（精确版本，项目 `libs.versions.toml` 指定）
   - SDK Command-Line Tools：最新版
 
   在 Android Studio 中：`Settings → Languages & Frameworks → Android SDK`
-  - SDK Platforms 标签页：勾选 `Android VanillaIceCream (API 37)` 或 `Android 16`
+  - SDK Platforms 标签页：勾选 `API 37`
   - SDK Tools 标签页：勾选 `NDK (Side by side)` → 展开选择 `30.0.16248370`
 
 ### 3. Git
@@ -119,7 +119,7 @@ export JAVA_HOME=/path/to/jdk-25
 
 产出位置：
 ```
-app/build/outputs/apk/debug/GattaCore-v3.11.226-debug.apk
+app/build/outputs/apk/debug/GattaCore-v3.11.230-debug.apk
 ```
 
 Debug 包**自动使用 Android 默认 debug 签名**（`~/.android/debug.keystore`），可以直接安装到手机。
@@ -132,7 +132,7 @@ Debug 包**自动使用 Android 默认 debug 签名**（`~/.android/debug.keysto
 
 产出位置：
 ```
-app/build/outputs/apk/release/GattaCore-v3.11.226.apk
+app/build/outputs/apk/release/GattaCore-v3.11.230.apk
 ```
 
 ---
@@ -187,8 +187,8 @@ Release APK 会产出，但**未签名**（`signingConfig` 为 null 时 AGP 不�
 $ANDROID_HOME/build-tools/37.0.0/apksigner sign \
   --ks gatta-release.jks \
   --ks-key-alias gatta \
-  --out GattaCore-v3.11.226-signed.apk \
-  app/build/outputs/apk/release/GattaCore-v3.11.226.apk
+  --out GattaCore-v3.11.230-signed.apk \
+  app/build/outputs/apk/release/GattaCore-v3.11.230.apk
 ```
 
 > **重要**：安装到已有 GattaCore 的手机上时，新 APK 的签名必须与手机上已安装版本一致，否则需要先卸载旧版。
@@ -199,13 +199,26 @@ $ANDROID_HOME/build-tools/37.0.0/apksigner sign \
 
 ```bash
 # USB 连接手机，开启 USB 调试
-adb install -r app/build/outputs/apk/debug/GattaCore-v3.11.226-debug.apk
+adb install -r app/build/outputs/apk/debug/GattaCore-v3.11.230-debug.apk
 
-# 或者 Release
-adb install -r app/build/outputs/apk/release/GattaCore-v3.11.226.apk
+# 或者 Release（需已签名）
+adb install -r app/build/outputs/apk/release/GattaCore-v3.11.230.apk
 ```
 
 也可以直接把 APK 传到手机上用文件管理器点击安装。
+
+### 构建 Windows PC Agent 安装程序与测试
+
+电脑端控制服务源码位于 `app/src/main/assets/pc-agent/`，可在 Windows 上运行脚本自动准备 `uv` / PyInstaller 并打包：
+
+```powershell
+# 运行 PC Agent Python 单元测试
+$env:PYTHONDONTWRITEBYTECODE = '1'
+python -B -m unittest discover -s app\src\test\pc_agent -v
+
+# 打包独立安装程序：输出 build\pc-agent-dist\GattaCore-PCAgent-Setup.exe
+powershell -ExecutionPolicy Bypass -File app\src\main\assets\pc-agent\build_installer_exe.ps1
+```
 
 ---
 
@@ -227,7 +240,15 @@ $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37"
 ```
 
 ### Q：ProGuard 报错 / minify 问题
-只有 Release 包启用了 `isMinifyEnabled = true`。如果新增了需要反射的类，检查 `proguard-rules.pro`。我们新增的 `BackgroundImageSettings` 是 `@Serializable` data class，kotlinx.serialization 的 ProGuard 规则通常已由库自带。
+目前 `app/build.gradle.kts` 中 `release` 构建类型配置为 `isMinifyEnabled = false` 与 `isShrinkResources = false`；若后续开启代码混淆，需检查 `proguard-rules.pro` 是否已覆盖新增的反射/`@Serializable` 类。
+
+### Q：Windows 上运行 Robolectric 单元测试崩溃（`EXCEPTION_ACCESS_VIOLATION`）
+当系统 `%TEMP%` 路径包含中文或非 ASCII 字符时，Robolectric 内置 SQLite/ICU 原生库可能崩溃。运行测试前将临时目录指向纯 ASCII 路径即可：
+```powershell
+$env:TEMP = 'E:\tmp'
+$env:TMP = 'E:\tmp'
+$env:JAVA_TOOL_OPTIONS = '-Djava.io.tmpdir=E:\tmp'
+```
 
 ### Q：首次编译很慢
 正常。Gradle 需要下载自身(~150MB) + JDK 25(~200MB) + 所有依赖(~500MB)。后续编译走缓存会快很多。
@@ -250,4 +271,4 @@ $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37"
 
 ---
 
-*文档更新时间：基于 GattaCore v3.11.226 (versionCode 2026121415) 源码*
+*文档更新时间：基于 GattaCore v3.11.230 (versionCode 2026121904) 源码*
