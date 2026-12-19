@@ -175,6 +175,8 @@ private fun SettingsPageContent(
             coroutineScope.launch {
                 val release = runCatching {
                     withContext(Dispatchers.IO) { AppUpdateChecker.fetchLatest() }
+                }.onFailure { error ->
+                    android.util.Log.w("AppUpdateChecker", "Update check failed: ${error.message}", error)
                 }.getOrNull()
                 checkingUpdate = false
                 when {

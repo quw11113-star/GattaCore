@@ -99,7 +99,7 @@ internal fun GattaWindowDialog(
             insideMargin = GattaControlDefaults.DialogInsideMargin,
             outsideMargin = GattaControlDefaults.DialogOutsideMargin,
             maxWidth = DialogDefaults.MaxWidth,
-            content = content,
+            content = { GattaPreferenceTheme { content() } },
         )
     }
 }
@@ -128,7 +128,7 @@ internal fun GattaOverlayDialog(
             insideMargin = GattaControlDefaults.DialogInsideMargin,
             outsideMargin = GattaControlDefaults.DialogOutsideMargin,
             maxWidth = DialogDefaults.MaxWidth,
-            content = content,
+            content = { GattaPreferenceTheme { content() } },
         )
     }
 }

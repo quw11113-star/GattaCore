@@ -14,7 +14,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
- * 电脑端控制客户端 v1.00。
+ * 电脑端控制客户端 v1.06。
  * 局域网直连（禁用系统代理）+ HTTP/1.1 Keep-Alive 连接池（按超时档位缓存 client），避免代理劫持与半开连接超时。
  */
 internal object PcControlClient {

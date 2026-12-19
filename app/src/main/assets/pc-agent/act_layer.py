@@ -1,5 +1,5 @@
 """
-Gatta Core PC Agent · Windows 操作执行层 v1.00（标准库版）
+Gatta Core PC Agent · Windows 操作执行层 v1.06（标准库版）
 支持：终端命令、目录列举、文件读写/精确编辑/搜索、Python 脚本、命令探测、窗口管理、剪贴板、音量与语音。
 """
 
@@ -2444,10 +2444,13 @@ def _extract_diagnostics(output: str, max_diagnostics: int = 30) -> list[dict[st
                 msg = ""
                 for j in range(i + 1, min(i + 4, len(lines))):
                     cand = lines[j].strip()
-                    if cand and not cand.startswith("File "):
-                        msg = cand[:260]
-                        if "Error:" in cand or "Exception:" in cand:
-                            break
+                    if not cand:
+                        continue
+                    if cand.startswith("File "):
+                        break
+                    msg = cand[:260]
+                    if "Error:" in cand or "Exception:" in cand:
+                        break
                 item = {"kind": "python", "file": m.group(1), "line": int(m.group(2)), "message": msg}
             else:
                 item = {"kind": "test_failure", "message": line[:260]}

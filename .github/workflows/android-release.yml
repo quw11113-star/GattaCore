@@ -1,4 +1,4 @@
-name: Gatta Core Build
+name: GattaCore Build
 
 on:
   push:
@@ -87,7 +87,7 @@ jobs:
         run: |
           metadata_arg=()
           if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
-            metadata_arg=("-Peta.buildMetadata=${GITHUB_SHA::7}")
+            metadata_arg=("-Pgatta.buildMetadata=${GITHUB_SHA::7}")
           fi
           ./gradlew --no-daemon --no-configuration-cache "${metadata_arg[@]}" \
             :app:assembleDebug :app:assembleRelease

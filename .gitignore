@@ -1,18 +1,40 @@
-build/
-.gradle/
-.idea/
+# macOS 本地文件
+.DS_Store
+
+# IntelliJ / Android Studio 生成的工程状态
 *.iml
-local.properties
+/.idea/
+
+# Gradle / Kotlin 构建缓存
+/.gradle/
+/.kotlin/
+**/build/
+
+# Android 构建产物
+.cxx/
+.externalNativeBuild/
+/app/release/
+captures/
 *.apk
 *.aab
-*.idsig
+output-metadata.json
+*.hprof
+
+# 日志与本地凭据
+*.log
 *.jks
 *.keystore
-captures/
-.cxx/
-*.log
-_archive-*/
-_i18n_backup_*/
+keystore.properties
+google-services.json
 
-__pycache__/
-*.pyc
+# 本地配置和临时分析产物
+/local.properties
+/.analysis/
+/.tmp/
+
+# 外部源码参考，仅供阅读，不参与当前仓库版本管理
+/reference/
+
+# 历史备份目录，不入库
+/_archive-*/
+/_i18n_backup_*/

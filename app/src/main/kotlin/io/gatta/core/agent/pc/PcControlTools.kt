@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 电脑端控制工具集 v1.00。
+ * 电脑端控制工具集 v1.06。
  */
 internal object PcControlTools {
 

@@ -125,6 +125,24 @@ class TestVerify(unittest.TestCase):
         self.assertTrue(ok_res["ok"])
         self.assertEqual(ok_res["diagnostic_count"], 0)
 
+    def test_python_multiframe_traceback_stops_at_next_frame(self) -> None:
+        tb = "\n".join([
+            "Traceback (most recent call last):",
+            '  File "E:\\proj\\test.py", line 25, in test_div',
+            "    self.calc.divide(5, 0)",
+            '  File "E:\\proj\\calc.py", line 8, in divide',
+            "    return a / b",
+            "ZeroDivisionError: division by zero",
+        ])
+        diags = act_layer._extract_diagnostics(tb)
+        self.assertEqual(len(diags), 2)
+        self.assertEqual(diags[0]["file"], r"E:\proj\test.py")
+        self.assertEqual(diags[0]["line"], 25)
+        self.assertEqual(diags[0]["message"], "self.calc.divide(5, 0)")
+        self.assertEqual(diags[1]["file"], r"E:\proj\calc.py")
+        self.assertEqual(diags[1]["line"], 8)
+        self.assertEqual(diags[1]["message"], "ZeroDivisionError: division by zero")
+
 
 class TestDispatchM4(unittest.TestCase):
     def test_outline_guard_and_verify_dispatch(self) -> None:

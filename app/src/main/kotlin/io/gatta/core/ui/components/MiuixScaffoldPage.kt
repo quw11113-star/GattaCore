@@ -30,6 +30,7 @@ import io.gatta.core.ui.layout.horizontalCutoutPadding
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
@@ -62,41 +63,47 @@ fun MiuixScaffoldPage(
         val topFade by animateFloatAsState(if (topBarElevated) 1f else 0f, tween(160), label = "pageTopEdge")
         val bottomFade by animateFloatAsState(if (hasMoreBelow) 1f else 0f, tween(160), label = "pageBottomEdge")
 
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .then(bgModifier),
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                InstrumentSubpageTopBar(
-                    title = title,
-                    onBack = onBack,
-                    elevated = topBarElevated,
-                    rightAction = actions,
-                )
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    WidePageContent { sidePadding ->
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .horizontalCutoutPadding()
-                                .scrollEndHaptic()
-                                .verticalEdgeFade(top = { topFade }, bottom = { bottomFade }, edgeHeight = 28.dp)
-                                .overScrollVertical(),
-                            contentPadding = PaddingValues(
-                                start = sidePadding,
-                                top = 8.dp,
-                                end = sidePadding,
-                            ),
-                        ) {
-                            content()
-                            item(key = "bottom_spacer") {
-                                MiuixPageBottomSpacer()
+        Scaffold(
+            modifier = modifier,
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        ) { _ ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(bgModifier),
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    InstrumentSubpageTopBar(
+                        title = title,
+                        onBack = onBack,
+                        elevated = topBarElevated,
+                        rightAction = actions,
+                    )
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        WidePageContent { sidePadding ->
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .horizontalCutoutPadding()
+                                    .scrollEndHaptic()
+                                    .verticalEdgeFade(top = { topFade }, bottom = { bottomFade }, edgeHeight = 28.dp)
+                                    .overScrollVertical(),
+                                contentPadding = PaddingValues(
+                                    start = sidePadding,
+                                    top = 8.dp,
+                                    end = sidePadding,
+                                ),
+                            ) {
+                                content()
+                                item(key = "bottom_spacer") {
+                                    MiuixPageBottomSpacer()
+                                }
                             }
                         }
+                        overlay()
                     }
-                    overlay()
                 }
             }
         }
@@ -121,22 +128,31 @@ fun MiuixScaffold(
     GattaPreferenceTheme {
         val palette = LocalInstrumentPalette.current
         val bgModifier = palette.canvasBrush()?.let { Modifier.background(it) } ?: Modifier.background(palette.canvas)
-        val scrollBehavior = MiuixScrollBehavior()
+        val scrollBehavior = MiuixScrollBehavior(
+            state = rememberTopAppBarState(initialHeightOffsetLimit = 0f),
+            canScroll = { false },
+        )
 
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .then(bgModifier),
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                InstrumentSubpageTopBar(
-                    title = title,
-                    onBack = onBack,
-                    rightAction = actions,
-                )
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    WidePageContent { sidePadding ->
-                        content(PaddingValues(0.dp), scrollBehavior, sidePadding)
+        Scaffold(
+            modifier = modifier,
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        ) { _ ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(bgModifier),
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    InstrumentSubpageTopBar(
+                        title = title,
+                        onBack = onBack,
+                        rightAction = actions,
+                    )
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        WidePageContent { sidePadding ->
+                            content(PaddingValues(0.dp), scrollBehavior, sidePadding)
+                        }
                     }
                 }
             }

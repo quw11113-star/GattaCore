@@ -105,8 +105,11 @@ android {
         // 2026121112：双框架隔离（老框架仅防遗忘雷达 / 侧边栏独立「新建群聊」群聊会话 + 设置控制面板）。
         // 2026121114：极简留白空态（折纸猫耳）+ 输入坞居中落底动效 + 顶栏 READY 不折行。
         // 2026121115：素纸极简启动引导（6 步 / GPL-3.0 合规）+ 主入口首次启动接线。
-    versionCode = 2026121901
-    versionName = "3.11.227"
+        // 2026121902：PC Agent v1.06（M1-M4 大代码库工具/隔离审计/ConPTY/强类型工具 + 多帧 Traceback 修复 + 原地覆盖升级向导）、
+        //             M5 自动接力与祖先回查、AppUpdateChecker 网页重定向防限流、API 分段切换圆角与模型页滚动修复。
+        // 2026121903：恢复 Miuix Scaffold / MiuixPopupHost（修复服务商删除/重置、添加/编辑/删除模型、同步导入弹窗全失效）+ PC Agent Windows 独占端口绑定防影子监听。
+    versionCode = 2026121903
+    versionName = "3.11.229"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。
@@ -135,8 +138,8 @@ android {
         release {
             versionNameSuffix = buildMetadataSuffix
             signingConfig = signingConfigs.findByName("release")
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -738,6 +738,76 @@ internal fun InstrumentSegmentedTabs(
     }
 }
 
+/**
+ * 等宽圆角分段切换条（用于页面顶部双标签/多标签切换，如 Provider 详情的「连接 / 模型」与工具页视图）。
+ *
+ * 替代 Miuix TabRow：Miuix TabRow 外层底板是直角 RectangleShape，在当前页面配色下未选中一侧
+ * 会露出两个尖角；这里统一用圆角外槽 + 圆角滑块胶囊，兼容 INK / PAPER / VEIL 三种表皮。
+ */
+@Composable
+internal fun GattaSegmentedTabRow(
+    tabs: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalInstrumentPalette.current
+    val haptic = LocalHapticFeedback.current
+    val outerShape = RoundedCornerShape(14.dp)
+    val itemShape = RoundedCornerShape(11.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(outerShape)
+            .background(palette.code)
+            .border(0.75.dp, palette.lineSubtle, outerShape)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tabs.forEachIndexed { index, title ->
+            val active = index == selectedIndex
+            val bg by animateColorAsState(
+                targetValue = if (active) palette.elevated else Color.Transparent,
+                animationSpec = InstrumentMotion.soft(),
+                label = "seg_tab_row_bg",
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(itemShape)
+                    .background(bg)
+                    .then(
+                        if (active) {
+                            Modifier.border(0.5.dp, palette.lineSubtle, itemShape)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .clickable {
+                        if (!active) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelect(index)
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = title,
+                    style = InstrumentType.label.copy(
+                        fontSize = 13.5.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    color = if (active) palette.textPrimary else palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 internal fun InstrumentTextFieldBox(
     value: String,

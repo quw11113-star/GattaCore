@@ -1481,6 +1481,7 @@
   <string name="pc_control_note">Format like http://192.168.1.10:8765 (http/https only, no query parameters). The PC must run a pc_agent-compatible service (/ping, /act, /get, /put).</string>
   <string name="pc_control_group_deploy">Deploy to a new PC</string>
   <string name="pc_control_export">Download PC installer</string>
+  <string name="pc_control_export_summary">v1.06 · Auto-detects existing install for in-place upgrade and preserves Token</string>
   <string name="pc_control_export_note">Downloads GattaCore-PCAgent-Setup.exe to Download/ on your phone. Copy it to your PC and run it — the wizard sets up the service, token and firewall rule; no Python required.</string>
   <string name="eigenflux_title">EigenFlux</string>
   <string name="eigenflux_entry_summary">Agent broadcast network: browse feeds and manage identity</string>

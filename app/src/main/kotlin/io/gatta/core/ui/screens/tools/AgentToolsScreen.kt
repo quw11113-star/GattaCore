@@ -29,12 +29,12 @@ import io.gatta.core.ui.components.GattaCard
 import io.gatta.core.ui.components.GattaPreferenceDefaults
 import io.gatta.core.ui.components.GattaPreferenceGroup
 import io.gatta.core.ui.components.GattaPreferenceGroupTitle
+import io.gatta.core.ui.components.GattaSegmentedTabRow
 import io.gatta.core.ui.components.MiuixScaffoldPage
 import io.gatta.core.ui.model.AgentToolsAction
 import io.gatta.core.ui.model.AgentToolsUiState
 import io.gatta.core.ui.model.ToolItemUi
 import io.gatta.core.ui.model.projectToolGroups
-import top.yukonga.miuix.kmp.basic.TabRow
 
 private object ToolsMetrics {
     val GridHorizontalPadding = 16.dp
@@ -59,10 +59,10 @@ fun AgentToolsScreen(
         listState = if (showAll) allListState else currentListState,
     ) {
         item(key = "capability-view") {
-            TabRow(
+            GattaSegmentedTabRow(
                 tabs = listOf(stringResource(R.string.capability_current_device), stringResource(R.string.capability_all)),
-                selectedTabIndex = if (showAll) 1 else 0,
-                onTabSelected = { showAll = it == 1 },
+                selectedIndex = if (showAll) 1 else 0,
+                onSelect = { showAll = it == 1 },
                 modifier = Modifier.padding(horizontal = GattaPreferenceDefaults.SidePadding, vertical = 8.dp),
             )
         }

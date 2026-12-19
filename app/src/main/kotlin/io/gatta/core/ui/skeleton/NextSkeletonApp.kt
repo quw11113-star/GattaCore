@@ -88,6 +88,7 @@ import io.gatta.core.ui.app.buildToolsState
 import io.gatta.core.ui.app.rememberExecutionNotificationRequest
 import io.gatta.core.ui.components.ChatDrawerNav
 import io.gatta.core.ui.components.ChatHomeDrawer
+import io.gatta.core.ui.components.GattaPreferenceTheme
 import io.gatta.core.ui.components.InstrumentChatTopBar
 import io.gatta.core.ui.components.InstrumentMotion
 import io.gatta.core.ui.components.InstrumentNavTab
@@ -150,6 +151,7 @@ import io.gatta.core.ui.voice.SpeechSynthesisScreen
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
@@ -285,6 +287,11 @@ internal fun NextSkeletonApp(
         CompositionLocalProvider(LocalWallpaperBackdrop provides wallpaperBackdrop) {
         InstrumentThemeHost(mode = surfaceMode) {
             val palette = LocalInstrumentPalette.current
+            GattaPreferenceTheme {
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            ) { _ ->
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     AnimatedContent(
@@ -775,6 +782,8 @@ internal fun NextSkeletonApp(
                     navigator.push(AppRoute.Settings)
                 },
             )
+            }
+            }
         }
         }
     }

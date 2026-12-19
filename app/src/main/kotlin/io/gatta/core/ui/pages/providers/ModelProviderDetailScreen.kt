@@ -54,6 +54,7 @@ import io.gatta.core.ui.components.GattaOverlayDialog
 import io.gatta.core.ui.components.GattaPreference
 import io.gatta.core.ui.components.GattaPreferenceDefaults
 import io.gatta.core.ui.components.GattaPreferenceDivider
+import io.gatta.core.ui.components.GattaSegmentedTabRow
 import io.gatta.core.ui.components.GattaSwitchPreference
 import io.gatta.core.ui.components.GattaTextButton
 import io.gatta.core.ui.components.MiuixDialogActions
@@ -68,7 +69,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
-import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -153,10 +153,10 @@ internal fun ModelProviderDetailScreen(
                 .padding(top = paddingValues.calculateTopPadding()),
         ) {
             if (!isNew) {
-                TabRow(
+                GattaSegmentedTabRow(
                     tabs = listOf(stringResource(R.string.provider_nav_connection), stringResource(R.string.provider_nav_models_tab)),
-                    selectedTabIndex = currentTab,
-                    onTabSelected = { currentTab = it },
+                    selectedIndex = currentTab,
+                    onSelect = { currentTab = it },
                     modifier = Modifier.padding(
                         horizontal = sidePadding + GattaPreferenceDefaults.SidePadding,
                         vertical = 8.dp,

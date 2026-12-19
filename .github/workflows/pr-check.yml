@@ -36,7 +36,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: >-
           ./gradlew --no-daemon --no-configuration-cache --continue
-          "-Peta.buildMetadata=${HEAD_SHA::7}"
+          "-Pgatta.buildMetadata=${HEAD_SHA::7}"
           :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
 
       - name: 上传检查报告

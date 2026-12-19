@@ -4,7 +4,11 @@
 
 <p align="center"><strong>面向 Android 的第三方系统级 AI 助手</strong></p>
 
-<p align="center"><a href="https://github.com/quw11113-star/GattaCore/stargazers"><img src="https://img.shields.io/github/stars/quw11113-star/GattaCore?logo=github&amp;label=Stars&amp;color=1677FF" alt="GitHub Stars"></a> <a href="https://github.com/quw11113-star/GattaCore/releases"><img src="https://img.shields.io/github/downloads/quw11113-star/GattaCore/total?logo=github&amp;label=Downloads&amp;color=1677FF" alt="GitHub Releases 累计下载量"></a> <img src="https://img.shields.io/badge/minSdk-33-3DDC84?logo=android&amp;logoColor=white" alt="minSdk 33"> <img src="https://img.shields.io/badge/Assistant%20Integrations-ColorOS%20%26%20HyperOS-1677FF" alt="Assistant integrations for ColorOS and HyperOS"></p>
+<p align="center"><a href="https://github.com/Mangi-11/Claude/stargazers"><img src="https://img.shields.io/github/stars/Mangi-11/Claude?logo=github&amp;label=Stars&amp;color=1677FF" alt="GitHub Stars"></a> <a href="https://github.com/Mangi-11/Claude/releases"><img src="https://img.shields.io/github/downloads/Mangi-11/Claude/total?logo=github&amp;label=Downloads&amp;color=1677FF" alt="GitHub Releases 累计下载量"></a> <img src="https://img.shields.io/badge/minSdk-33-3DDC84?logo=android&amp;logoColor=white" alt="minSdk 33"> <img src="https://img.shields.io/badge/Assistant%20Integrations-ColorOS%20%26%20HyperOS-1677FF" alt="Assistant integrations for ColorOS and HyperOS"></p>
+
+<p align="center">
+  <a href="https://trendshift.io/repositories/116433"><img src="https://trendshift.io/api/badge/trendshift/repositories/116433/daily?language=Kotlin" alt="GattaCore · Trendshift Kotlin 日榜" width="250" height="55"></a>
+</p>
 
 GattaCore 是为手机和移动设备设计的 AI Agent，结合了 [Codex](https://openai.com/codex/) 这类 Coding Agent 自主规划与执行任务的能力，以及[豆包手机助手](https://o.doubao.com/)所展示的 GUI Agent 跨应用操作方式。它可以处理文件、执行命令、编写代码，也能深入 Android 系统与厂商应用，直接获取个人上下文、调用系统与一方应用的原生接口。
 
@@ -18,7 +22,7 @@ GattaCore 独立实现了 Agent Runtime 与 Agent Loop，统一编排模型调�
 
 支持 **Android 13 及以上版本的 ARM64 设备**，App 本体不限手机品牌，基础功能无需 Root。Root 和 LSPosed 可进一步开放深层个人上下文、一方应用接口与系统助手入口，具体能力取决于授权和 ROM 适配。
 
-[下载 APK](https://github.com/quw11113-star/GattaCore/releases) · [快速开始](#快速开始) · [为什么做 GattaCore](#为什么做-gattacore)
+[下载 APK](https://github.com/Mangi-11/Claude/releases) · [快速开始](#快速开始) · [为什么做 GattaCore](#为什么做-gattacore)
 
 ## 界面预览
 
@@ -127,7 +131,7 @@ GattaCore 自身实现了完整的 Android 原生数字助理服务（`VoiceInte
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/quw11113-star/GattaCore/releases) 下载 APK，安装后在“模型提供商”中填写 API Key（或登录 Codex / Grok 订阅账号）并选择默认模型。执行任务需要 Tool Calling，理解图片还需模型支持图片输入。
+1. 从 [Releases](https://github.com/Mangi-11/Claude/releases) 下载 APK，安装后在“模型提供商”中填写 API Key（或登录 Codex / Grok 订阅账号）并选择默认模型。执行任务需要 Tool Calling，理解图片还需模型支持图片输入。
 2. 按任务需要配置工具开关与权限：GUI Agent 需要无障碍服务；日历读写、通知、应用使用情况分别授权；位置工具需要“始终允许”。工具页可查看当前设备的可用能力。
 3. 开始对话。需要 Linux 时，在“Linux 工具环境”中安装发行版、基础工具及所需开发工具；需要系统入口时，参见[系统助手入口](#系统助手入口)。
 
@@ -197,15 +201,15 @@ GattaCore 先从现有 Android 上的模型、上下文与工具做起。真正�
 
 AI 时代下，处理外部 PR 变得比以往更加困难：大量由 AI 生成的 PR 中，模型能力与提交者水平参差不齐，容易混入不少 AI slop。加上处理流程繁琐，不仅要来回沟通、对齐项目架构，还要自己 Review 代码、跑测试验证——实在太累了，成本远高于拿到 Issue 后直接在内部用 AI 实现，还不如自己写。
 
-新功能需求、问题反馈或功能贡献，欢迎直接在 [Issues](https://github.com/quw11113-star/GattaCore/issues) 及评论区提交你的思路或 **Prompt**，方便 AI 直接读取上下文完成实现。谢谢大家的理解与支持！
+新功能需求、问题反馈或功能贡献，欢迎直接在 [Issues](https://github.com/Mangi-11/Claude/issues) 及评论区提交你的思路或 **Prompt**，方便 AI 直接读取上下文完成实现。谢谢大家的理解与支持！
 
 ## Star History
 
 <p align="center">
-  <a href="https://www.star-history.com/#quw11113-star/GattaCore&amp;Date">
+  <a href="https://www.star-history.com/#Mangi-11/Claude&amp;Date">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=quw11113-star/GattaCore&amp;type=Date&amp;theme=dark">
-      <img src="https://api.star-history.com/svg?repos=quw11113-star/GattaCore&amp;type=Date" alt="GattaCore Star History" width="800">
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Mangi-11/Claude&amp;type=Date&amp;theme=dark">
+      <img src="https://api.star-history.com/svg?repos=Mangi-11/Claude&amp;type=Date" alt="GattaCore Star History" width="800">
     </picture>
   </a>
 </p>
@@ -219,7 +223,7 @@ AI 时代下，处理外部 PR 变得比以往更加困难：大量由 AI 生成
 
 ## 许可证
 
-GattaCore 采用 [GNU General Public License v3.0](LICENSE) 开源协议，衍生自 Eta 项目。
+GattaCore 采用 [PolyForm Noncommercial License 1.0.0](LICENSE)，未经[作者](https://github.com/Mangi-11)书面授权，禁止个人二次分发、贩卖、收费代装及其他商业使用。
 
 <sub></sub>社区：<a href="https://linux.do">LINUX DO</sub>
 

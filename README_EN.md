@@ -4,7 +4,11 @@
 
 <p align="center"><strong>A third-party, system-level AI assistant for Android</strong></p>
 
-<p align="center"><a href="https://github.com/quw11113-star/GattaCore/stargazers"><img src="https://img.shields.io/github/stars/quw11113-star/GattaCore?logo=github&amp;label=Stars&amp;color=1677FF" alt="GitHub Stars"></a> <a href="https://github.com/quw11113-star/GattaCore/releases"><img src="https://img.shields.io/github/downloads/quw11113-star/GattaCore/total?logo=github&amp;label=Downloads&amp;color=1677FF" alt="Total GitHub Releases downloads"></a> <img src="https://img.shields.io/badge/minSdk-33-3DDC84?logo=android&amp;logoColor=white" alt="minSdk 33"> <img src="https://img.shields.io/badge/Assistant%20Integrations-ColorOS%20%26%20HyperOS-1677FF" alt="Assistant integrations for ColorOS and HyperOS"></p>
+<p align="center"><a href="https://github.com/Mangi-11/Claude/stargazers"><img src="https://img.shields.io/github/stars/Mangi-11/Claude?logo=github&amp;label=Stars&amp;color=1677FF" alt="GitHub Stars"></a> <a href="https://github.com/Mangi-11/Claude/releases"><img src="https://img.shields.io/github/downloads/Mangi-11/Claude/total?logo=github&amp;label=Downloads&amp;color=1677FF" alt="Total GitHub Releases downloads"></a> <img src="https://img.shields.io/badge/minSdk-33-3DDC84?logo=android&amp;logoColor=white" alt="minSdk 33"> <img src="https://img.shields.io/badge/Assistant%20Integrations-ColorOS%20%26%20HyperOS-1677FF" alt="Assistant integrations for ColorOS and HyperOS"></p>
+
+<p align="center">
+  <a href="https://trendshift.io/repositories/116433"><img src="https://trendshift.io/api/badge/trendshift/repositories/116433/daily?language=Kotlin" alt="GattaCore · Trendshift Kotlin 日榜" width="250" height="55"></a>
+</p>
 
 GattaCore is an AI agent designed for phones and other mobile devices. It pairs the autonomous task planning and execution familiar from coding agents such as [Codex](https://openai.com/codex/) with the GUI-driven, cross-app interaction demonstrated by [Doubao Phone Assistant](https://o.doubao.com/). It can work with files, run commands, and write code, and it integrates deeply with Android and OEM apps to retrieve personal context and invoke native system and first-party app interfaces.
 
@@ -18,7 +22,7 @@ GattaCore implements its own Agent Runtime and Agent Loop to coordinate model re
 
 Requires **Android 13 or later on ARM64 devices**. The app works across phone brands, and core features do not require root. Root and LSPosed unlock deeper personal context, first-party app interfaces, and assistant integration where permissions and ROM compatibility allow.
 
-[Download APK](https://github.com/quw11113-star/GattaCore/releases) · [Getting started](#getting-started) · [Why I built GattaCore](#why-i-built-gattacore)
+[Download APK](https://github.com/Mangi-11/Claude/releases) · [Getting started](#getting-started) · [Why I built GattaCore](#why-i-built-gattacore)
 
 ## See it in action
 
@@ -112,7 +116,7 @@ System tools, sensitive reads, sensitive actions, terminal and file access, brow
 
 ## Getting started
 
-1. Download the APK from [Releases](https://github.com/quw11113-star/GattaCore/releases). After installation, open **Model provider** in Settings, enter your API key (or sign in with a Codex or Grok subscription), and select a model. Task execution requires tool calling; interpreting images also requires image input support.
+1. Download the APK from [Releases](https://github.com/Mangi-11/Claude/releases). After installation, open **Model provider** in Settings, enter your API key (or sign in with a Codex or Grok subscription), and select a model. Task execution requires tool calling; interpreting images also requires image input support.
 2. Enable the tools and permissions you need. GUI control requires GattaCore's accessibility service. Calendar read/write, notification access, and usage access are granted separately; location tools require **Allow all the time**. The tools page shows what is available on your device.
 3. Start a conversation. For Linux, install a distribution, base tools, and any development tools you need under **Linux tool environment**. For assistant integration, see [System assistant entry points](#system-assistant-entry-points).
 
@@ -184,15 +188,15 @@ External pull requests are closed; only collaborator commits are accepted.
 
 In the AI era, handling external PRs has become harder than before: among the many AI-generated PRs, model capabilities and contributor skill levels vary widely, making it easy for AI slop to slip in. Coupled with a tedious workflow—aligning on architecture, going back and forth in discussions, and still having to review the code and test it ourselves—it is exhausting and costs far more than implementing an issue internally with AI. It is easier to just write it ourselves.
 
-For feature requests, bug reports, or contributions, feel free to share your ideas or **prompts** directly in [Issues](https://github.com/quw11113-star/GattaCore/issues) and issue comments so AI can read the context and implement them directly. Thank you for your understanding and support!
+For feature requests, bug reports, or contributions, feel free to share your ideas or **prompts** directly in [Issues](https://github.com/Mangi-11/Claude/issues) and issue comments so AI can read the context and implement them directly. Thank you for your understanding and support!
 
 ## Star History
 
 <p align="center">
-  <a href="https://www.star-history.com/#quw11113-star/GattaCore&amp;Date">
+  <a href="https://www.star-history.com/#Mangi-11/Claude&amp;Date">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=quw11113-star/GattaCore&amp;type=Date&amp;theme=dark">
-      <img src="https://api.star-history.com/svg?repos=quw11113-star/GattaCore&amp;type=Date" alt="GattaCore Star History" width="800">
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Mangi-11/Claude&amp;type=Date&amp;theme=dark">
+      <img src="https://api.star-history.com/svg?repos=Mangi-11/Claude&amp;type=Date" alt="GattaCore Star History" width="800">
     </picture>
   </a>
 </p>
@@ -206,6 +210,6 @@ For feature requests, bug reports, or contributions, feel free to share your ide
 
 ## License
 
-GattaCore is licensed under the [GNU General Public License v3.0](LICENSE), derived from the Eta project.
+GattaCore uses the [PolyForm Noncommercial License 1.0.0](LICENSE); personal redistribution, sales, paid installation, and other commercial use require prior written permission from the [author](https://github.com/Mangi-11).
 
 <sub>Community: <a href="https://linux.do">LINUX DO</a></sub>

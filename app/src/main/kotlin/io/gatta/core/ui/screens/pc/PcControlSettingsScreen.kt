@@ -73,7 +73,7 @@ internal fun PcControlSettingsScreen(onBack: () -> Unit) {
                 GattaPreferenceGroup {
                     GattaArrowPreference(
                         title = stringResource(R.string.pc_control_export),
-                        summary = store.deployMessage,
+                        summary = store.deployMessage ?: stringResource(R.string.pc_control_export_summary),
                         onClick = { store.downloadInstaller() },
                     )
                 }
@@ -173,7 +173,13 @@ internal class PcControlStore(
                 return@launch
             }
             message = when (val r = PcControlClient.ping(settings)) {
-                is PcControlClient.Result.Ok -> appContext.getString(R.string.gatta_pc_connected)
+                is PcControlClient.Result.Ok -> {
+                    val version = runCatching {
+                        org.json.JSONObject(r.body).optString("version").trim()
+                    }.getOrDefault("")
+                    val base = appContext.getString(R.string.gatta_pc_connected)
+                    if (version.isNotEmpty()) "$base（$version）" else base
+                }
                 is PcControlClient.Result.Failure -> r.message
             }
         }

@@ -1,5 +1,5 @@
 """
-Gatta Core PC Agent · 本地 HTTP 控制服务 v1.01（默认端口 8765）
+Gatta Core PC Agent · 本地 HTTP 控制服务 v1.06（默认端口 8765）
 支持同步动作、后台长任务（/exec_bg + /bg_status + /bg_wait + /log + /kill）、文件传输与桌面操作。
 """
 
@@ -51,7 +51,7 @@ from pty_layer import (
     pty_write,
 )
 
-VERSION = "v1.05"
+VERSION = "v1.06"
 # 打包成独立 exe（PyInstaller 冻结）时，__file__ 在临时解包目录里；配置与日志要跟着 exe 走。
 # 非冻结模式下允许 GB_PC_CONFIG_DIR 覆盖（供测试隔离使用，避免污染源码目录）。
 _ENV_CONFIG_DIR = os.environ.get("GB_PC_CONFIG_DIR", "").strip()
@@ -1308,9 +1308,27 @@ def main() -> None:
     class GattaHTTPServer(ThreadingHTTPServer):
         request_queue_size = 64
         daemon_threads = True
-        allow_reuse_address = True
+        # Windows 下 allow_reuse_address (SO_REUSEADDR) 会允许新进程与旧进程同时 bind 同一端口形成影子监听。
+        allow_reuse_address = os.name != "nt"
 
-    server = GattaHTTPServer((host, port), AgentHandler)
+        def server_bind(self) -> None:
+            if os.name == "nt":
+                so_exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", -5)
+                try:
+                    self.socket.setsockopt(socket.SOL_SOCKET, so_exclusive, 1)
+                except OSError:
+                    pass
+            super().server_bind()
+
+    try:
+        server = GattaHTTPServer((host, port), AgentHandler)
+    except OSError as exc:
+        print(
+            f"错误：端口 {port} 已被其他进程占用（可能是旧版 PC Agent 仍在后台运行）。"
+            f"请先结束占用端口 {port} 的旧进程后再启动。详情：{exc}",
+            flush=True,
+        )
+        raise SystemExit(1) from exc
     try:
         server.serve_forever()
     except KeyboardInterrupt:

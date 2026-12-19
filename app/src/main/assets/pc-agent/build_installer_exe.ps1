@@ -1,17 +1,24 @@
 ﻿<#
   在 Windows 上零预装环境自动准备构建依赖并打包生成独立安装程序 EXE：
-  输出：.\dist\GattaCore-PCAgent-Setup.exe
+  默认输出：.\build\pc-agent-dist\GattaCore-PCAgent-Setup.exe（不污染 APK assets）
 #>
 
 param(
-    [string]$OutName = "GattaCore-PCAgent-Setup"
+    [string]$OutName = "GattaCore-PCAgent-Setup",
+    [string]$OutDir = ""
 )
 
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Here
 
-$CacheDir = Join-Path $Here ".build_cache"
+if (-not $OutDir) {
+    $RepoRoot = (Resolve-Path (Join-Path $Here "..\..\..\..\..")).Path
+    $OutDir = Join-Path $RepoRoot "build\pc-agent-dist"
+}
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+
+$CacheDir = Join-Path $env:TEMP "gatta-pc-agent-build-cache"
 $UvExe = Join-Path $CacheDir "uv.exe"
 New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
 
@@ -20,7 +27,7 @@ function Get-Uv {
         return (Get-Command uv).Source
     }
     if (-not (Test-Path $UvExe)) {
-        Write-Host "[1/3] 下载便携构建工具 uv.exe ..."
+        Write-Host "[1/4] 下载便携构建工具 uv.exe ..."
         $url = "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip"
         $zipPath = Join-Path $CacheDir "uv.zip"
         Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing
@@ -36,7 +43,9 @@ function Get-Uv {
 $uv = Get-Uv
 $SvcDist = Join-Path $CacheDir "svc_dist"
 $SvcWork = Join-Path $CacheDir "svc_build"
+$WizWork = Join-Path $CacheDir "wiz_build"
 New-Item -ItemType Directory -Force -Path $SvcDist | Out-Null
+New-Item -ItemType Directory -Force -Path $WizWork | Out-Null
 
 Write-Host "[2/4] 把服务本体打包成独立 exe（免 Python 运行）..."
 & $uv run --python 3.12 --with pyinstaller pyinstaller `
@@ -48,20 +57,25 @@ Write-Host "[2/4] 把服务本体打包成独立 exe（免 Python 运行）..."
     --workpath $SvcWork `
     --specpath $SvcWork `
     pc_agent.py
+if ($LASTEXITCODE -ne 0) { throw "pc_agent.exe 打包失败 (exit=$LASTEXITCODE)" }
 
 $SvcExe = Join-Path $SvcDist "pc_agent.exe"
 if (-not (Test-Path $SvcExe)) { throw "pc_agent.exe 未生成，无法继续打包安装向导" }
 
-Write-Host "[3/4] 打包安装向导（内嵌 pc_agent.exe）..."
+Write-Host "[3/4] 打包安装 / 覆盖升级向导（内嵌 pc_agent.exe）..."
 & $uv run --python 3.12 --with pyinstaller pyinstaller `
     --noconfirm `
     --onefile `
     --windowed `
     --name $OutName `
+    --distpath $OutDir `
+    --workpath $WizWork `
+    --specpath $WizWork `
     --add-data "$SvcExe;." `
-    --add-data "pc_agent.py;." `
-    --add-data "act_layer.py;." `
-    --add-data "pty_layer.py;." `
+    --add-data "$(Join-Path $Here 'pc_agent.py');." `
+    --add-data "$(Join-Path $Here 'act_layer.py');." `
+    --add-data "$(Join-Path $Here 'pty_layer.py');." `
     installer_wizard.py
+if ($LASTEXITCODE -ne 0) { throw "$OutName.exe 打包失败 (exit=$LASTEXITCODE)" }
 
-Write-Host "[4/4] 打包完成！安装程序位于: $(Join-Path $Here "dist\$OutName.exe")"
+Write-Host "[4/4] 打包完成！安装程序位于: $(Join-Path $OutDir "$OutName.exe")"

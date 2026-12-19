@@ -1528,6 +1528,7 @@
   <string name="pc_control_disabled_note">電腦端工具開關目前是關的，模型不會呼叫這裡的介面。去「工具」頁面開啟後即可生效。</string>
   <string name="pc_control_group_deploy">電腦端部署包</string>
   <string name="pc_control_export">下載電腦端安裝程式</string>
+  <string name="pc_control_export_summary">v1.06 · 支援自動偵測既有目錄覆蓋升級並保留 Token</string>
   <string name="pc_control_export_note">會把 GattaCore-PCAgent-Setup.exe 下載到手機 Download/ 目錄，複製到電腦上雙擊按嚮導安裝即可。安裝包自帶執行環境，不需要裝 Python；嚮導會配好 Token 並放行防火牆。</string>
   <string name="pc_control_group_connection">連線設定</string>
   <string name="pc_control_base_url">電腦端位址（如 http://192.168.1.10:8765）</string>
