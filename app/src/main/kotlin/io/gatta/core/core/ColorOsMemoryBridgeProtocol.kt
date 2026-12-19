@@ -1,5 +1,6 @@
 package io.gatta.core.core
 
+import io.gatta.core.agent.terminal.shellQuote
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import org.json.JSONObject
@@ -86,8 +87,6 @@ internal object ColorOsMemoryBridgeProtocol {
             .getOrNull()
             ?.takeIf { it.size <= maxBytes }
     }
-
-    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     private val OPERATIONS = setOf(OPERATION_SEARCH, OPERATION_ORDERS, OPERATION_PLACES)
 }

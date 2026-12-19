@@ -1,13 +1,14 @@
 package io.gatta.core.agent.model
-import io.gatta.core.agent.tool.AgentPhoneToolCatalog
 
+import io.gatta.core.agent.context.PersonalSearchTools
+import io.gatta.core.agent.tool.AgentPhoneToolCatalog
 
 /** 标记原始参数或结果不得进入持久会话的工具。 */
 internal object AgentSensitiveToolPolicy {
     fun isSensitive(toolName: String): Boolean =
-        toolName.startsWith("mcp_") || toolName in sensitiveTools || toolName in io.gatta.core.agent.context.PersonalSearchTools.names || toolName in AgentPhoneToolCatalog.names
+        toolName.startsWith("mcp_") || toolName in sensitiveTools || toolName in PersonalSearchTools.names || toolName in AgentPhoneToolCatalog.names
 
-    private val sensitiveTools = setOf(
+    internal val sensitiveDeviceReadTools = setOf(
         "get_setting",
         "wifi_credentials",
         "recent_notifications",
@@ -41,6 +42,9 @@ internal object AgentSensitiveToolPolicy {
         "search_personal_orders",
         "search_qq_chat_images",
         "search_wechat_chat_images",
+    )
+
+    private val sensitiveTools = sensitiveDeviceReadTools + setOf(
         "read_image",
         "set_setting",
         "memory_get",

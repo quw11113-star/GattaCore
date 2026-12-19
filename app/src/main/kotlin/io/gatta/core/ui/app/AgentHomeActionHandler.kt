@@ -21,6 +21,7 @@ internal object AgentHomeActionHandler {
             is AgentHomeAction.HistoryViewportChanged -> agentState.updateHistoryViewport(action.atLatest)
             AgentHomeAction.RetryConversationLoad -> agentState.retryConversationLoad()
             is AgentHomeAction.ModelSelected -> agentState.selectModel(action.modelId)
+            is AgentHomeAction.StartGoal -> { requestExecutionNotifications(); agentState.startGoalLoop(action.goalText) }
             is AgentHomeAction.AdvanceGoal -> { agentState.submitGoalAdvance(action.prompt) }
         is AgentHomeAction.SubmitMessage -> { requestExecutionNotifications(); agentState.sendCurrentMessage(action.text) }
             is AgentHomeAction.InterruptAndSubmitMessage -> { requestExecutionNotifications(); agentState.interruptAndSendCurrentMessage(action.text) }

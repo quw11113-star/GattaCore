@@ -55,41 +55,47 @@ internal object PcControlClient {
         return if (extraQuery.isBlank()) "$base$path" else "$base$path?$extraQuery"
     }
 
-    suspend fun ping(settings: PcControlSettings): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
-        val request = Request.Builder().url(endpoint(settings, "/ping")).get().build()
-        return execute(settings, request, isIdempotentRead = true)
+    private suspend fun get(
+        settings: PcControlSettings,
+        path: String,
+        query: String = "",
+        timeoutOverride: Int? = null,
+    ): Result {
+        prepare(settings)?.let { return it }
+        val request = Request.Builder().url(endpoint(settings, path, query)).get().build()
+        return execute(settings, request, timeoutOverride = timeoutOverride, isIdempotentRead = true)
     }
 
-    suspend fun act(settings: PcControlSettings, action: String, argsJson: String): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
-        val body = buildString {
-            append("{\"action\":")
-            append(quoteJson(action))
-            append(",\"args\":")
-            append(argsJson.ifBlank { "{}" })
-            append('}')
-        }
+    private suspend fun postJson(
+        settings: PcControlSettings,
+        path: String,
+        jsonBody: String,
+        timeoutOverride: Int? = null,
+        isIdempotentRead: Boolean = false,
+    ): Result {
+        prepare(settings)?.let { return it }
         val request = Request.Builder()
-            .url(endpoint(settings, "/act"))
-            .post(body.toRequestBody(jsonMedia))
+            .url(endpoint(settings, path))
+            .post(jsonBody.toRequestBody(jsonMedia))
             .build()
-        return execute(settings, request, isIdempotentRead = action.trim().lowercase() in IDEMPOTENT_ACT_ACTIONS)
+        return execute(settings, request, timeoutOverride = timeoutOverride, isIdempotentRead = isIdempotentRead)
     }
 
-    suspend fun readFile(settings: PcControlSettings, path: String): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
-        val query = "path=" + java.net.URLEncoder.encode(path, "UTF-8")
-        val request = Request.Builder().url(endpoint(settings, "/get", query)).get().build()
-        return execute(settings, request, isIdempotentRead = true)
-    }
+    suspend fun ping(settings: PcControlSettings): Result = get(settings, "/ping")
+
+    suspend fun act(settings: PcControlSettings, action: String, argsJson: String): Result =
+        postJson(
+            settings = settings,
+            path = "/act",
+            jsonBody = "{\"action\":${org.json.JSONObject.quote(action)},\"args\":${argsJson.ifBlank { "{}" }}}",
+            isIdempotentRead = action.trim().lowercase() in IDEMPOTENT_ACT_ACTIONS,
+        )
+
+    suspend fun readFile(settings: PcControlSettings, path: String): Result =
+        get(settings, "/get", "path=" + java.net.URLEncoder.encode(path, "UTF-8"))
 
     suspend fun writeFile(settings: PcControlSettings, path: String, bytes: ByteArray): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
+        prepare(settings)?.let { return it }
         val query = "path=" + java.net.URLEncoder.encode(path, "UTF-8")
         val request = Request.Builder()
             .url(endpoint(settings, "/put", query))
@@ -99,30 +105,21 @@ internal object PcControlClient {
     }
 
     suspend fun execBg(settings: PcControlSettings, cmd: String, cwd: String? = null, shell: String? = null): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
-        val payload = org.json.JSONObject().put("cmd", cmd)
-        if (!cwd.isNullOrBlank()) payload.put("cwd", cwd)
-        if (!shell.isNullOrBlank()) payload.put("shell", shell)
-        val request = Request.Builder()
-            .url(endpoint(settings, "/exec_bg"))
-            .post(payload.toString().toRequestBody(jsonMedia))
-            .build()
-        return execute(settings, request)
+        val payload = org.json.JSONObject().put("cmd", cmd).apply {
+            if (!cwd.isNullOrBlank()) put("cwd", cwd)
+            if (!shell.isNullOrBlank()) put("shell", shell)
+        }
+        return postJson(settings, "/exec_bg", payload.toString())
     }
 
     suspend fun bgStatus(settings: PcControlSettings, jobId: String = "", tail: Int = 80): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
         val query = buildString {
             if (jobId.isNotBlank()) {
-                append("job_id=").append(java.net.URLEncoder.encode(jobId, "UTF-8"))
-                append('&')
+                append("job_id=").append(java.net.URLEncoder.encode(jobId, "UTF-8")).append('&')
             }
             append("tail=").append(tail.coerceIn(1, 400))
         }
-        val request = Request.Builder().url(endpoint(settings, "/bg_status", query)).get().build()
-        return execute(settings, request, isIdempotentRead = true)
+        return get(settings, "/bg_status", query)
     }
 
     suspend fun bgWait(
@@ -132,18 +129,12 @@ internal object PcControlClient {
         tail: Int = 100,
         byteOffset: Int? = null,
     ): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
         val payload = org.json.JSONObject()
             .put("job_id", jobId)
             .put("timeout_sec", timeoutSec.coerceIn(5, 55))
             .put("tail_lines", tail.coerceIn(1, 400))
-        if (byteOffset != null) payload.put("byte_offset", byteOffset.coerceAtLeast(0))
-        val request = Request.Builder()
-            .url(endpoint(settings, "/bg_wait"))
-            .post(payload.toString().toRequestBody(jsonMedia))
-            .build()
-        return execute(settings, request, timeoutOverride = 65)
+            .apply { if (byteOffset != null) put("byte_offset", byteOffset.coerceAtLeast(0)) }
+        return postJson(settings, "/bg_wait", payload.toString(), timeoutOverride = 65)
     }
 
     suspend fun ptyStart(
@@ -154,19 +145,13 @@ internal object PcControlClient {
         rows: Int = 36,
         shell: String = "powershell",
     ): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
         val payload = org.json.JSONObject()
             .put("cmd", cmd)
             .put("cols", cols.coerceIn(20, 400))
             .put("rows", rows.coerceIn(5, 200))
             .put("shell", shell)
-        if (!cwd.isNullOrBlank()) payload.put("cwd", cwd)
-        val request = Request.Builder()
-            .url(endpoint(settings, "/pty_start"))
-            .post(payload.toString().toRequestBody(jsonMedia))
-            .build()
-        return execute(settings, request)
+            .apply { if (!cwd.isNullOrBlank()) put("cwd", cwd) }
+        return postJson(settings, "/pty_start", payload.toString())
     }
 
     suspend fun ptyWrite(
@@ -176,18 +161,12 @@ internal object PcControlClient {
         enter: Boolean = false,
         ctrlC: Boolean = false,
     ): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
         val payload = org.json.JSONObject()
             .put("session_id", sessionId)
             .put("data", data)
             .put("enter", enter)
             .put("ctrl_c", ctrlC)
-        val request = Request.Builder()
-            .url(endpoint(settings, "/pty_write"))
-            .post(payload.toString().toRequestBody(jsonMedia))
-            .build()
-        return execute(settings, request)
+        return postJson(settings, "/pty_write", payload.toString())
     }
 
     suspend fun ptyRead(
@@ -198,8 +177,6 @@ internal object PcControlClient {
         maxChars: Int = 16000,
         stripAnsi: Boolean = true,
     ): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
         val query = buildString {
             append("session_id=").append(java.net.URLEncoder.encode(sessionId, "UTF-8"))
             append("&cursor=").append(cursor.coerceAtLeast(0))
@@ -207,41 +184,21 @@ internal object PcControlClient {
             append("&max_chars=").append(maxChars.coerceIn(500, 64000))
             append("&strip_ansi=").append(if (stripAnsi) "1" else "0")
         }
-        val request = Request.Builder().url(endpoint(settings, "/pty_read", query)).get().build()
-        return execute(settings, request, timeoutOverride = (waitSec.toInt() + 15).coerceAtLeast(25), isIdempotentRead = true)
+        return get(settings, "/pty_read", query, timeoutOverride = (waitSec.toInt() + 15).coerceAtLeast(25))
     }
 
     suspend fun ptyResize(settings: PcControlSettings, sessionId: String, cols: Int = 120, rows: Int = 36): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
         val payload = org.json.JSONObject()
             .put("session_id", sessionId)
             .put("cols", cols.coerceIn(20, 400))
             .put("rows", rows.coerceIn(5, 200))
-        val request = Request.Builder()
-            .url(endpoint(settings, "/pty_resize"))
-            .post(payload.toString().toRequestBody(jsonMedia))
-            .build()
-        return execute(settings, request)
+        return postJson(settings, "/pty_resize", payload.toString())
     }
 
-    suspend fun ptyList(settings: PcControlSettings): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
-        val request = Request.Builder().url(endpoint(settings, "/pty_list")).get().build()
-        return execute(settings, request, isIdempotentRead = true)
-    }
+    suspend fun ptyList(settings: PcControlSettings): Result = get(settings, "/pty_list")
 
-    suspend fun ptyKill(settings: PcControlSettings, sessionId: String): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
-        val payload = org.json.JSONObject().put("session_id", sessionId)
-        val request = Request.Builder()
-            .url(endpoint(settings, "/pty_kill"))
-            .post(payload.toString().toRequestBody(jsonMedia))
-            .build()
-        return execute(settings, request)
-    }
+    suspend fun ptyKill(settings: PcControlSettings, sessionId: String): Result =
+        postJson(settings, "/pty_kill", org.json.JSONObject().put("session_id", sessionId).toString())
 
     suspend fun logOf(
         settings: PcControlSettings,
@@ -249,16 +206,13 @@ internal object PcControlClient {
         tail: Int = 120,
         byteOffset: Int? = null,
     ): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
         val query = buildString {
             if (jobId.isNotBlank()) append("job_id=").append(java.net.URLEncoder.encode(jobId, "UTF-8"))
             if (isNotEmpty()) append('&')
             append("tail=").append(tail.coerceIn(1, 500))
             if (byteOffset != null) append("&byte_offset=").append(byteOffset.coerceAtLeast(0))
         }
-        val request = Request.Builder().url(endpoint(settings, "/log", query)).get().build()
-        return execute(settings, request, isIdempotentRead = true)
+        return get(settings, "/log", query)
     }
 
     suspend fun kill(
@@ -267,17 +221,12 @@ internal object PcControlClient {
         name: String = "",
         jobId: String = "",
     ): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
-        val payload = org.json.JSONObject()
-        if (pid != null) payload.put("pid", pid)
-        if (name.isNotBlank()) payload.put("name", name)
-        if (jobId.isNotBlank()) payload.put("job_id", jobId)
-        val request = Request.Builder()
-            .url(endpoint(settings, "/kill"))
-            .post(payload.toString().toRequestBody(jsonMedia))
-            .build()
-        return execute(settings, request)
+        val payload = org.json.JSONObject().apply {
+            if (pid != null) put("pid", pid)
+            if (name.isNotBlank()) put("name", name)
+            if (jobId.isNotBlank()) put("job_id", jobId)
+        }
+        return postJson(settings, "/kill", payload.toString())
     }
 
     suspend fun shot(
@@ -286,31 +235,21 @@ internal object PcControlClient {
         quality: Int? = null,
         format: String? = null,
     ): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
-        val payload = org.json.JSONObject()
-        if (maxEdge != null) payload.put("max_edge", maxEdge.coerceIn(320, 4096))
-        if (quality != null) payload.put("quality", quality.coerceIn(40, 95))
-        if (!format.isNullOrBlank()) payload.put("format", format.trim().lowercase())
-        val request = Request.Builder()
-            .url(endpoint(settings, "/shot"))
-            .post(payload.toString().toRequestBody(jsonMedia))
-            .build()
-        return execute(settings, request, timeoutOverride = 40)
+        val payload = org.json.JSONObject().apply {
+            if (maxEdge != null) put("max_edge", maxEdge.coerceIn(320, 4096))
+            if (quality != null) put("quality", quality.coerceIn(40, 95))
+            if (!format.isNullOrBlank()) put("format", format.trim().lowercase())
+        }
+        return postJson(settings, "/shot", payload.toString(), timeoutOverride = 40)
     }
 
     suspend fun keys(settings: PcControlSettings, text: String, keysJson: String? = null): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
-        val payload = org.json.JSONObject().put("text", text)
-        if (!keysJson.isNullOrBlank()) {
-            runCatching { payload.put("keys", org.json.JSONTokener(keysJson).nextValue()) }
+        val payload = org.json.JSONObject().put("text", text).apply {
+            if (!keysJson.isNullOrBlank()) {
+                runCatching { put("keys", org.json.JSONTokener(keysJson).nextValue()) }
+            }
         }
-        val request = Request.Builder()
-            .url(endpoint(settings, "/keys"))
-            .post(payload.toString().toRequestBody(jsonMedia))
-            .build()
-        return execute(settings, request)
+        return postJson(settings, "/keys", payload.toString())
     }
 
     suspend fun mouse(
@@ -321,16 +260,15 @@ internal object PcControlClient {
         button: String = "left",
         delta: Int = 120,
     ): Result {
-        val check = prepare(settings)
-        if (check is Result.Failure) return check
-        val payload = org.json.JSONObject().put("action", action).put("button", button).put("delta", delta)
-        if (x != null) payload.put("x", x)
-        if (y != null) payload.put("y", y)
-        val request = Request.Builder()
-            .url(endpoint(settings, "/mouse"))
-            .post(payload.toString().toRequestBody(jsonMedia))
-            .build()
-        return execute(settings, request)
+        val payload = org.json.JSONObject()
+            .put("action", action)
+            .put("button", button)
+            .put("delta", delta)
+            .apply {
+                if (x != null) put("x", x)
+                if (y != null) put("y", y)
+            }
+        return postJson(settings, "/mouse", payload.toString())
     }
 
     private fun prepare(settings: PcControlSettings): Result? {
@@ -414,19 +352,4 @@ internal object PcControlClient {
                 }
             }
         }
-
-    private fun quoteJson(value: String): String = buildString {
-        append('"')
-        for (c in value) {
-            when (c) {
-                '"' -> append("\\\"")
-                '\\' -> append("\\\\")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                else -> if (c < ' ') append("\\u%04x".format(c.code)) else append(c)
-            }
-        }
-        append('"')
-    }
 }

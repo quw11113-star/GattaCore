@@ -53,7 +53,7 @@ internal interface ChunkedTextDao {
         val count = parts[0].toInt()
         val length = parts[1].toInt()
         check(count > 0 && length > 0) { "Invalid history payload size" }
-        val result = StringBuilder()
+        val result = StringBuilder(length)
         var offset = 0
         while (offset < count) {
             val page = textChunks(table, owner, field, minOf(32, count - offset), offset)

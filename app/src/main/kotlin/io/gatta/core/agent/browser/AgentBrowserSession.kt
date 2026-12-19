@@ -411,10 +411,13 @@ internal class AgentBrowserSession(
     private fun navigate(args: JSONObject, observeAfter: Boolean = false): BrowserToolResult {
         val rawUrl = args.optString("url").trim()
         if (rawUrl.isBlank()) throw BrowserFailure("INVALID_ARGUMENT", "navigate 缺少 url")
+        val scheme = runCatching { Uri.parse(rawUrl).scheme?.lowercase() }.getOrNull()
+        if (scheme == "file" || scheme == "content") {
+            throw BrowserFailure("UNSUPPORTED_SCHEME", "禁止在浏览器会话中打开本地 file/content URL")
+        }
         val view = ensureWebView()
         val epoch = activeOperationEpoch
         val waiter = LoadWaiter()
-        currentLoadWaiter = waiter
         val timeout = args.optLong("timeout_ms", NAVIGATION_TIMEOUT_MS)
             .coerceIn(500L, NAVIGATION_TIMEOUT_MS)
         val generation = navigationGeneration.incrementAndGet()
@@ -430,6 +433,7 @@ internal class AgentBrowserSession(
             currentLoading = true
             currentPageVisible = false
             currentProgress = 0
+            currentLoadWaiter = waiter
             publishSnapshotOnMain()
             view.loadUrl(rawUrl)
         }
@@ -843,9 +847,12 @@ internal class AgentBrowserSession(
     private fun destroyWebViewOnMain() {
         val view = webView ?: return
         (view.parent as? ViewGroup)?.removeView(view)
+        attachedContainer = null
         runCatching { view.stopLoading() }
         runCatching { view.clearHistory() }
         runCatching { view.clearFormData() }
+        runCatching { view.webChromeClient = null }
+        runCatching { view.webViewClient = WebViewClient() }
         runCatching { view.destroy() }
         webView = null
         contextWrapper = null
@@ -1072,7 +1079,7 @@ internal class AgentBrowserSession(
 
     private fun safeTitle(value: String): String =
         value.filterNot(Char::isISOControl)
-            .replace(Regex("\\s+"), " ")
+            .replace(TITLE_WHITESPACE_REGEX, " ")
             .trim()
             .take(160)
 
@@ -1257,6 +1264,7 @@ internal class AgentBrowserSession(
         private const val PREVIEW_MAX_HEIGHT = 900
         private const val PREVIEW_QUALITY = 60
         private val nextObservationId = AtomicLong()
+        private val TITLE_WHITESPACE_REGEX = Regex("\\s+")
         private val SUPPORTED_ACTIONS = setOf(
             "navigate",
             "navigate_read",

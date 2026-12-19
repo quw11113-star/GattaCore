@@ -607,27 +607,6 @@ class AgentAccessibilityService : AccessibilityService() {
                 }
                 accepted = true
             }
-            if (!accepted) {
-                val boundary = runOnMainSync {
-                    target.refresh() && isAtScrollBoundary(target, direction)
-                } == true
-                if (boundary) {
-                    return ScrollActionResult.boundary(
-                        direction = direction,
-                        method = methodName,
-                        targetIndex = targetIndex,
-                        elapsedMs = SystemClock.elapsedRealtime() - startedAt,
-                    )
-                }
-                return ScrollActionResult.failure(
-                    direction = direction,
-                    code = "ACTION_FAILED",
-                    message = "系统拒绝滚动动作",
-                    method = methodName,
-                    targetIndex = targetIndex,
-                    elapsedMs = SystemClock.elapsedRealtime() - startedAt,
-                )
-            }
 
             val signal = awaitScrollSignal(
                 afterSequence = beforeSequence,
@@ -1356,6 +1335,7 @@ class AgentAccessibilityService : AccessibilityService() {
     ): AccessibilityNodeInfo {
         val candidates = mutableListOf<ScrollCandidate>()
         val activePath = hashSetOf<AccessibilityNodeInfo>()
+        val screenSize = displaySize()
         var visitedNodes = 0
 
         fun visit(node: AccessibilityNodeInfo, depth: Int) {
@@ -1368,10 +1348,11 @@ class AgentAccessibilityService : AccessibilityService() {
             try {
                 if (!node.isVisibleToUser) return
                 if (node.isEnabled && node.hasScrollCapability()) {
-                    val bounds = clippedNodeBounds(node)
-                    val supportRank = node.directionSupportRank(direction)
+                    val bounds = clippedNodeBounds(node, screenSize)
+                    val actions = node.supportedActionIds()
+                    val supportRank = directionSupportRank(actions, direction)
                     if (
-                        !node.exposesOnlyOppositeAxis(direction) &&
+                        !exposesOnlyOppositeAxis(actions, direction) &&
                         !bounds.isEmpty &&
                         direction.gestureWithin(bounds) != null
                     ) {
@@ -1400,8 +1381,10 @@ class AgentAccessibilityService : AccessibilityService() {
         )?.node ?: root
     }
 
-    private fun AccessibilityNodeInfo.directionSupportRank(direction: ScrollDirection): Int {
-        val actions = supportedActionIds()
+    private fun AccessibilityNodeInfo.directionSupportRank(direction: ScrollDirection): Int =
+        directionSupportRank(supportedActionIds(), direction)
+
+    private fun directionSupportRank(actions: Set<Int>, direction: ScrollDirection): Int {
         val hasVertical = VERTICAL_DIRECTION_ACTION_IDS.any(actions::contains)
         val hasHorizontal = HORIZONTAL_DIRECTION_ACTION_IDS.any(actions::contains)
         return when {
@@ -1421,10 +1404,10 @@ class AgentAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun AccessibilityNodeInfo.exposesOnlyOppositeAxis(
-        direction: ScrollDirection,
-    ): Boolean {
-        val actions = supportedActionIds()
+    private fun AccessibilityNodeInfo.exposesOnlyOppositeAxis(direction: ScrollDirection): Boolean =
+        exposesOnlyOppositeAxis(supportedActionIds(), direction)
+
+    private fun exposesOnlyOppositeAxis(actions: Set<Int>, direction: ScrollDirection): Boolean {
         val hasVertical = VERTICAL_DIRECTION_ACTION_IDS.any(actions::contains)
         val hasHorizontal = HORIZONTAL_DIRECTION_ACTION_IDS.any(actions::contains)
         return ScrollAxisContract.exposesOnlyOppositeAxis(
@@ -1436,8 +1419,7 @@ class AgentAccessibilityService : AccessibilityService() {
 
     private fun AccessibilityNodeInfo.hasScrollCapability(): Boolean {
         if (isScrollable) return true
-        val actions = supportedActionIds()
-        return SCROLL_ACTION_IDS.any(actions::contains)
+        return actionList.any { action -> action.id in SCROLL_ACTION_IDS }
     }
 
     private fun AccessibilityNodeInfo.supportedActionIds(): Set<Int> =
@@ -1522,9 +1504,8 @@ class AgentAccessibilityService : AccessibilityService() {
         return chooseScrollMethod(node, direction.opposite()) != null
     }
 
-    private fun clippedNodeBounds(node: AccessibilityNodeInfo): Rect {
+    private fun clippedNodeBounds(node: AccessibilityNodeInfo, size: Pair<Int, Int>? = displaySize()): Rect {
         val bounds = node.bounds()
-        val size = displaySize()
         if (size != null) {
             if (!bounds.intersect(0, 0, size.first, size.second)) bounds.setEmpty()
         }

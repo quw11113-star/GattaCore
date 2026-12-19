@@ -1,10 +1,12 @@
 package io.gatta.core.agent.pc
 
+import io.gatta.core.agent.model.AgentHttpClient
 import java.io.File
-import java.util.concurrent.TimeUnit
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
@@ -40,23 +42,29 @@ internal object PcAgentDeployer {
                 .url(DOWNLOAD_URL)
                 .header("User-Agent", "GattaCore-PCAgent-Downloader")
                 .build()
-            client.newCall(request).execute().use { response ->
+            AgentHttpClient.client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext Result.Failure("下载失败：HTTP ${response.code}")
                 }
-                val body = response.body ?: return@withContext Result.Failure("下载失败：响应为空")
+                val body = response.body
                 val total = body.contentLength()
                 var downloaded = 0L
+                var lastPct = -1
                 body.byteStream().use { input ->
                     part.outputStream().use { out ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
+                            coroutineContext.ensureActive()
                             val n = input.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n)
                             downloaded += n
                             if (total > 0) {
-                                onProgress(((downloaded * 100) / total).toInt().coerceIn(0, 100))
+                                val pct = ((downloaded * 100) / total).toInt().coerceIn(0, 100)
+                                if (pct != lastPct) {
+                                    lastPct = pct
+                                    onProgress(pct)
+                                }
                             }
                         }
                     }
@@ -69,14 +77,12 @@ internal object PcAgentDeployer {
                 onProgress(100)
                 Result.Ok(dest.absolutePath, downloaded)
             }
+        } catch (cancelled: CancellationException) {
+            part.delete()
+            throw cancelled
         } catch (error: Exception) {
             part.delete()
             Result.Failure("下载失败：${error.javaClass.simpleName}: ${error.message ?: ""}")
         }
     }
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
 }

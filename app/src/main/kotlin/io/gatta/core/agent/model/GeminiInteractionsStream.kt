@@ -19,9 +19,18 @@ internal class GeminiInteractionsStream(
         val index: Int,
         val step: JSONObject,
         val arguments: StringBuilder = StringBuilder(),
+        var activeTextPart: JSONObject? = null,
+        val activeTextBuffer: StringBuilder = StringBuilder(),
         var hasArgumentDelta: Boolean = false,
         var stopped: Boolean = false,
     ) {
+        fun flushActiveText() {
+            val part = activeTextPart ?: return
+            part.put("text", activeTextBuffer.toString())
+            activeTextPart = null
+            activeTextBuffer.setLength(0)
+        }
+
         val type: String get() = step.getString("type")
         val kind: AssistantBlockKind? get() = when (type) {
             "model_output" -> AssistantBlockKind.TEXT
@@ -127,11 +136,17 @@ internal class GeminiInteractionsStream(
                 requireType(state, "model_output")
                 val value = string(delta, "text", allowEmpty = true)
                 val part = lastText(state.step, "content")
-                part.put("text", part.getString("text") + value)
+                if (state.activeTextPart !== part) {
+                    state.flushActiveText()
+                    state.activeTextPart = part
+                    state.activeTextBuffer.append(part.getString("text"))
+                }
+                state.activeTextBuffer.append(value)
                 onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.TEXT, index, value))
             }
             "text_annotation_delta" -> {
                 requireType(state, "model_output")
+                state.flushActiveText()
                 val incoming = delta.optJSONArray("annotations") ?: malformed()
                 val part = lastText(state.step, "content")
                 val annotations = part.optJSONArray("annotations") ?: JSONArray().also { part.put("annotations", it) }
@@ -185,6 +200,7 @@ internal class GeminiInteractionsStream(
 
     private fun stop(index: Int) {
         val state = steps[index]?.takeUnless { it.stopped } ?: malformed()
+        state.flushActiveText()
         state.stopped = true
         if (state.type == "function_call") {
             val args = if (state.hasArgumentDelta) parseObject(state.arguments.toString())
@@ -211,6 +227,7 @@ internal class GeminiInteractionsStream(
     }
 
     private fun finish(interaction: JSONObject) {
+        steps.values.forEach(StepState::flushActiveText)
         val status = string(interaction, "status")
         interaction.optJSONObject("usage")?.let(::mergeUsage)
         if (status == "failed" || status == "cancelled") {

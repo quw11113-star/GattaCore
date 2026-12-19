@@ -1,6 +1,7 @@
 package io.gatta.core.agent.tool
 
 import io.gatta.core.agent.model.AgentModelClient
+import io.gatta.core.agent.terminal.shellQuote
 import io.gatta.core.agent.model.AgentToolSchema
 import org.json.JSONArray
 import org.json.JSONObject
@@ -96,8 +97,6 @@ internal object GdriveRcloneTool {
             .put("timeout_ms", 180_000)
         return runTerminal("terminal", terminalArgs)
     }
-
-    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     private fun error(code: String, message: String): String = JSONObject()
         .put("ok", false).put("tool", NAME).put("code", code).put("message", message).toString()

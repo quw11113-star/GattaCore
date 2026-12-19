@@ -6,6 +6,7 @@ import io.gatta.core.agent.model.AgentToolSchema
 import io.gatta.core.agent.prompt.PromptPreprocessChain
 import io.gatta.core.agent.runtime.AgentEvent
 import io.gatta.core.agent.runtime.AgentRunController
+import io.gatta.core.agent.runtime.hasCancellationInCauseChain
 import io.gatta.core.agent.skill.SkillContext
 import io.gatta.core.agent.terminal.TerminalExecutionContext
 import io.gatta.core.agent.tool.AgentToolCapabilities
@@ -301,7 +302,7 @@ internal class AgentRoomEngine(
             }
         }
 
-        val response = runCatching {
+        val response = try {
             AgentModelClient.complete(
                 config = peerConfig,
                 prompt = turnPrompt,
@@ -315,7 +316,8 @@ internal class AgentRoomEngine(
                 inputPreprocess = PromptPreprocessChain.fromPrefs(),
                 toolFilter = { DetachedSubagentToolPolicy.filterTools(it) },
             )
-        }.getOrElse { err ->
+        } catch (err: Throwable) {
+            if (err.hasCancellationInCauseChain()) throw err
             val msg = "执行异常：${err.message ?: err.javaClass.simpleName}"
             emitForegroundBlock("$speakerTag\n$msg")
             return Triple(speakerTag, msg, emptySet())
@@ -333,7 +335,7 @@ internal class AgentRoomEngine(
         val t = target.trim().lowercase()
         if (t.isEmpty()) return emptySet()
         if (t == "all" || t == "全体") return emptySet()
-        return Regex("""(\d)""").findAll(t)
+        return SLOT_DIGIT_REGEX.findAll(t)
             .mapNotNull { it.groupValues[1].toIntOrNull()?.takeIf { n -> n in 1..4 } }
             .toSet()
     }
@@ -343,6 +345,15 @@ internal class AgentRoomEngine(
         call: AgentModelClient.ToolCall,
         args: JSONObject,
     ): AgentModelClient.ToolResult {
+        val blocked = io.gatta.core.agent.tool.ToolAuthorizationGuard.interceptIfDangerous(
+            conversationId = null,
+            toolName = call.name,
+            argumentsJson = call.argumentsJson,
+            runController = runController,
+            criticalOnly = false,
+            interactiveUiAvailable = true,
+        )
+        if (blocked != null) return blocked
         if (call.name !in setOf("write_file", "edit_file")) return routingExecutor.execute(call)
         val path = args.optString("path").trim()
         if (path.isEmpty()) return routingExecutor.execute(call)
@@ -422,5 +433,6 @@ internal class AgentRoomEngine(
     private companion object {
         /** 仅作为极端互 @ 死循环的内部安全熔断上限，不对正常对话做强制多轮驱动。 */
         const val SAFETY_MAX_WAVES = 12
+        val SLOT_DIGIT_REGEX = Regex("""(\d)""")
     }
 }

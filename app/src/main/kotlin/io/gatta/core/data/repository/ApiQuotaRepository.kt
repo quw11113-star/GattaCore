@@ -324,8 +324,8 @@ internal object ApiQuotaRepository {
             source == "bigmodel" || host.contains("bigmodel") || host.contains("zhipu") -> Vendor.BIGMODEL
             source == "minimax" || host.contains("minimax") -> Vendor.MINIMAX
             source == "bailian" || host.contains("dashscope") || host.contains("aliyuncs") -> Vendor.BAILIAN
-            source == "mimo" || host.contains("longcat") || source.contains("meituan") -> Vendor.LONGCAT
-            host.contains("xiaomi") || host.contains("mimo") -> Vendor.MIMO
+            host.contains("longcat") || source.contains("meituan") -> Vendor.LONGCAT
+            source == "mimo" || host.contains("xiaomi") || host.contains("mimo") -> Vendor.MIMO
             else -> Vendor.RELAY
         }
     }

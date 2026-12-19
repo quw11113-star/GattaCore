@@ -260,17 +260,19 @@ internal class AccessibilityServiceEnforcer(
         if (packageReceiverRegistered) {
             try {
                 packageReceiver?.let(context::unregisterReceiver)
-                packageReceiverRegistered = false
             } catch (failure: RuntimeException) {
                 logFailure("无法注销 Gatta Core 包监听", failure)
+            } finally {
+                packageReceiverRegistered = false
             }
         }
         if (lifecycleReceiverRegistered) {
             try {
                 lifecycleReceiver?.let(context::unregisterReceiver)
-                lifecycleReceiverRegistered = false
             } catch (failure: RuntimeException) {
                 logFailure("无法注销 owner 生命周期监听", failure)
+            } finally {
+                lifecycleReceiverRegistered = false
             }
         }
     }

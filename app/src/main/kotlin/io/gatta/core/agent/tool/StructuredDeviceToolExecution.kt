@@ -2,6 +2,7 @@ package io.gatta.core.agent.tool
 
 import io.gatta.core.agent.context.PersonalSearchTools
 import io.gatta.core.agent.model.AgentModelClient
+import io.gatta.core.agent.model.AgentSensitiveToolPolicy
 import org.json.JSONObject
 
 internal class StructuredDeviceToolExecution(
@@ -54,40 +55,8 @@ internal class StructuredDeviceToolExecution(
             "media_control",
             "set_volume",
         )
-        val DEVICE_SENSITIVE_READ_TOOL_NAMES = PersonalSearchTools.names + AgentPhoneToolCatalog.reads + setOf(
-            "search_notes", "search_system_memories",
-            "get_setting",
-            "wifi_credentials",
-            "recent_notifications",
-            "search_notification_history",
-            "recent_app_activity",
-            "app_usage_summary",
-            "get_current_location",
-            "get_device_environment",
-            "list_alarms",
-            "list_active_timers",
-            "search_clipboard_history",
-            "get_health_summary",
-            "read_sms_code",
-            "get_logcat",
-            "search_media",
-            "search_audio",
-            "search_recordings",
-            "search_files",
-            "search_calendar_events",
-            "search_contacts",
-            "search_call_history",
-            "search_messages",
-            "search_downloads",
-            "search_coloros_notes",
-            "search_coloros_recordings",
-            "search_recording_summaries",
-            "search_coloros_memories",
-            "search_saved_places",
-            "search_personal_orders",
-            "search_qq_chat_images",
-            "search_wechat_chat_images",
-        )
+        val DEVICE_SENSITIVE_READ_TOOL_NAMES =
+            PersonalSearchTools.names + AgentPhoneToolCatalog.reads + AgentSensitiveToolPolicy.sensitiveDeviceReadTools
         val DEVICE_SENSITIVE_ACTION_TOOL_NAMES = AgentPhoneToolCatalog.writes + setOf(
             "set_setting",
             "set_device_state",

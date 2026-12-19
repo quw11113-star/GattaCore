@@ -1,6 +1,7 @@
 package io.gatta.core.agent.tool
 
 import android.content.Context
+import io.gatta.core.agent.terminal.shellQuote
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import io.gatta.core.agent.device.BoundedRootCommandExecutor
@@ -246,7 +247,6 @@ internal class AgentPrivateDatabaseTools(
     }
 
     private fun String.escapeLike(): String = replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
     private fun error(code: String, message: String): String = JSONObject().put("ok", false).put("code", code).put("message", message).toString()
     private fun sensitive(content: String) = AgentModelClient.ToolResult(content = content, sensitive = true)
 

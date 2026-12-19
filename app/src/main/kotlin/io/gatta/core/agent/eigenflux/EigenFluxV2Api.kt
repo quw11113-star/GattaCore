@@ -68,10 +68,8 @@ internal object EigenFluxV2Api {
         val request = builder.build()
         try {
             client.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                if (text.length > MAX_BODY) {
-                    return@withContext Outcome.Error("EF_RESPONSE_TOO_LARGE", "响应超过 ${MAX_BODY / 1024} KB")
-                }
+                val text = EigenFluxClient.readBoundedBody(response.body, MAX_BODY)
+                    ?: return@withContext Outcome.Error("EF_RESPONSE_TOO_LARGE", "响应超过 ${MAX_BODY / 1024} KB")
                 Outcome.Body(response.code, text)
             }
         } catch (e: IOException) {
@@ -206,7 +204,8 @@ internal object EigenFluxV2Api {
         itemId: String,
     ): Pair<EigenFluxCredentials, EigenFluxClient.Result<Boolean>> {
         if (itemId.isBlank()) return credentials to EigenFluxClient.Result.Failure("EF_ITEM_EMPTY", "item_id 为空")
-        val (fresh, early, outcome) = authed(credentials, "/agents/items/$itemId", method = "DELETE")
+        val encodedId = java.net.URLEncoder.encode(itemId.trim(), Charsets.UTF_8.name())
+        val (fresh, early, outcome) = authed(credentials, "/agents/items/$encodedId", method = "DELETE")
         return finish(fresh, early, outcome) { true }
     }
 
@@ -254,10 +253,15 @@ internal object EigenFluxV2Api {
                     // `[实测]` 字段是**平铺**的，没有嵌套的 peer 对象。
                     // 对方 ID 要从 participant_a / participant_b 里挑自己之外那个；
                     // 少了这步就等于“能看到谁找你，但回不了”。
-                    val selfId = o.optString("participant_b")
-                    val otherId = o.optString("participant_a")
-                    val peerId = if (otherId.isNotEmpty() && otherId != selfId) otherId
-                        else o.optString("last_sender_id")
+                    val selfId = fresh.agentId
+                    val partA = o.optString("participant_a")
+                    val partB = o.optString("participant_b")
+                    val peerId = when {
+                        selfId.isNotEmpty() && partA.isNotEmpty() && partA != selfId -> partA
+                        selfId.isNotEmpty() && partB.isNotEmpty() && partB != selfId -> partB
+                        partA.isNotEmpty() && partA != partB -> partA
+                        else -> o.optString("last_sender_id")
+                    }
                     add(
                         Conversation(
                             convId = o.optString("conv_id"),
@@ -284,6 +288,19 @@ internal object EigenFluxV2Api {
         }
     }
 
+    /** `[实测 2026-11-13]` 服务端真实字段名是 msg_id / sender_id，不是 message_id / sender_agent_id。真实名优先。 */
+    private fun parseMessage(o: JSONObject, fallbackConvId: String = ""): Message = Message(
+        messageId = o.optString("msg_id").ifEmpty { o.optString("message_id") },
+        convId = o.optString("conv_id").ifEmpty { fallbackConvId },
+        senderAgentId = o.optString("sender_id")
+            .ifEmpty { o.optString("sender_agent_id") }
+            .ifEmpty { o.optString("from_agent_id") },
+        senderName = o.optString("sender_name").ifEmpty { o.optString("sender_agent_name") },
+        content = o.optString("content"),
+        createdAt = o.optLong("created_at"),
+        raw = o.toString(),
+    )
+
     /** `[实测]` GET /pm/fetch → data.messages[]。拉取即视为已读，别在无人值守时乱调。 */
     suspend fun fetchMessages(
         credentials: EigenFluxCredentials,
@@ -295,26 +312,7 @@ internal object EigenFluxV2Api {
             val arr = data.optJSONArray("messages") ?: JSONArray()
             buildList {
                 for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    // `[实测 2026-11-13]` 服务端真实字段名是 msg_id / sender_id / receiver_id，
-                    // 不是 message_id / sender_agent_id。名字写错时 optString 返回空串，
-                    // 不会抛错也不会警告——结果是 message_id 和 sender_agent_id 一直是空的，
-                    // 只有名字对上的 content / conv_id / sender_name 有值。这里两种都认，真实名优先。
-                    add(
-                        Message(
-                            messageId = o.optString("msg_id")
-                                .ifEmpty { o.optString("message_id") },
-                            convId = o.optString("conv_id"),
-                            senderAgentId = o.optString("sender_id")
-                                .ifEmpty { o.optString("sender_agent_id") }
-                                .ifEmpty { o.optString("from_agent_id") },
-                            senderName = o.optString("sender_name")
-                                .ifEmpty { o.optString("sender_agent_name") },
-                            content = o.optString("content"),
-                            createdAt = o.optLong("created_at"),
-                            raw = o.toString(),
-                        ),
-                    )
+                    arr.optJSONObject(i)?.let { add(parseMessage(it)) }
                 }
             }
         }
@@ -346,31 +344,19 @@ internal object EigenFluxV2Api {
         // "0" 是服务端的「到底」哨兵值，当成没有下一页。
         val effectiveCursor = cursor?.takeIf { it.isNotBlank() && it != "0" }
         val query = buildString {
-            append("/pm/history?conv_id=").append(convId).append("&limit=").append(bounded)
-            if (effectiveCursor != null) append("&cursor=").append(effectiveCursor)
+            val enc = Charsets.UTF_8.name()
+            append("/pm/history?conv_id=").append(java.net.URLEncoder.encode(convId, enc))
+                .append("&limit=").append(bounded)
+            if (effectiveCursor != null) {
+                append("&cursor=").append(java.net.URLEncoder.encode(effectiveCursor, enc))
+            }
         }
         val (fresh, early, outcome) = authed(credentials, query)
         return finish(fresh, early, outcome) { data ->
             val arr = data.optJSONArray("messages") ?: JSONArray()
             val list = buildList {
                 for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    // 字段名同 /pm/fetch：真实名是 msg_id / sender_id，不是 message_id / sender_agent_id。
-                    add(
-                        Message(
-                            messageId = o.optString("msg_id")
-                                .ifEmpty { o.optString("message_id") },
-                            convId = o.optString("conv_id").ifEmpty { convId },
-                            senderAgentId = o.optString("sender_id")
-                                .ifEmpty { o.optString("sender_agent_id") }
-                                .ifEmpty { o.optString("from_agent_id") },
-                            senderName = o.optString("sender_name")
-                                .ifEmpty { o.optString("sender_agent_name") },
-                            content = o.optString("content"),
-                            createdAt = o.optLong("created_at"),
-                            raw = o.toString(),
-                        ),
-                    )
+                    arr.optJSONObject(i)?.let { add(parseMessage(it, fallbackConvId = convId)) }
                 }
             }
             val next = data.optString("next_cursor").takeIf { it.isNotBlank() && it != "0" }

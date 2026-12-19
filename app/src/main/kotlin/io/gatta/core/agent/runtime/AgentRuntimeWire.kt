@@ -920,9 +920,8 @@ internal object AgentRuntimeWire {
 
         "assistant_block_start" -> AgentEvent.AssistantBlockStart(
             round = bundle.getInt("round"),
-            kind = AgentEvent.AssistantBlockKind.valueOf(
-                bundle.getString("kind").orEmpty()
-            ),
+            kind = AgentEvent.AssistantBlockKind.entries
+                .firstOrNull { it.name == bundle.getString("kind") } ?: return null,
             index = bundle.getInt("index"),
             blockId = bundle.getString("block_id"),
             name = bundle.getString("name"),
@@ -930,9 +929,8 @@ internal object AgentRuntimeWire {
 
         "assistant_block_delta" -> AgentEvent.AssistantBlockDelta(
             round = bundle.getInt("round"),
-            kind = AgentEvent.AssistantBlockKind.valueOf(
-                bundle.getString("kind").orEmpty()
-            ),
+            kind = AgentEvent.AssistantBlockKind.entries
+                .firstOrNull { it.name == bundle.getString("kind") } ?: return null,
             index = bundle.getInt("index"),
             deltaChars = bundle.getInt("delta_chars"),
             delta = bundle.getString("delta").orEmpty(),
@@ -940,9 +938,8 @@ internal object AgentRuntimeWire {
 
         "assistant_block_end" -> AgentEvent.AssistantBlockEnd(
             round = bundle.getInt("round"),
-            kind = AgentEvent.AssistantBlockKind.valueOf(
-                bundle.getString("kind").orEmpty()
-            ),
+            kind = AgentEvent.AssistantBlockKind.entries
+                .firstOrNull { it.name == bundle.getString("kind") } ?: return null,
             index = bundle.getInt("index"),
             blockId = bundle.getString("block_id"),
             name = bundle.getString("name"),

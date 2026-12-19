@@ -303,48 +303,26 @@ internal object AgentDeviceToolCatalog {
         description: String,
         properties: JSONObject,
         vararg required: String,
-    ): JSONObject =
-        AgentToolSchema.function(
-            name = name,
-            description = description,
-            parameters = JSONObject()
-                .put("type", "object")
-                .put("properties", properties)
-                .also { schema ->
-                    if (required.isNotEmpty()) schema.put("required", JSONArray(required.toList()))
-                },
-        )
+    ): JSONObject = AgentToolSchema.tool(name, description, properties, *required)
 
     private fun properties(vararg entries: Pair<String, JSONObject>): JSONObject =
-        JSONObject().also { target -> entries.forEach { (name, schema) -> target.put(name, schema) } }
+        AgentToolSchema.props(*entries)
 
     private fun string(description: String, maxLength: Int? = null): JSONObject =
-        JSONObject()
-            .put("type", "string")
-            .put("description", description)
-            .also { schema -> maxLength?.let { schema.put("maxLength", it) } }
+        AgentToolSchema.str(description, maxLength)
 
     private fun boolean(description: String): JSONObject =
-        JSONObject().put("type", "boolean").put("description", description)
+        AgentToolSchema.bool(description)
 
     private fun userId(): JSONObject =
         integer("Android 用户编号，默认 Gatta Core 所属用户；其他用户或工作资料返回 USER_SCOPE_UNSUPPORTED", 0, Int.MAX_VALUE)
 
     private fun integer(description: String, minimum: Int, maximum: Int): JSONObject =
-        JSONObject()
-            .put("type", "integer")
-            .put("minimum", minimum)
-            .put("maximum", maximum)
-            .put("description", description)
+        AgentToolSchema.int(description, minimum, maximum)
 
     private fun enumString(description: String, vararg values: String): JSONObject =
-        string(description).put("enum", JSONArray(values.toList()))
+        AgentToolSchema.enumStr(description, *values)
 
     private fun stringArray(description: String, vararg values: String): JSONObject =
-        JSONObject()
-            .put("type", "array")
-            .put("items", enumString(description, *values))
-            .put("uniqueItems", true)
-            .put("maxItems", 7)
-            .put("description", description)
+        AgentToolSchema.arr(enumString(description, *values), description, maxItems = 7, uniqueItems = true)
 }

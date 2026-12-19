@@ -118,6 +118,9 @@ internal fun AgentHomeScreen(
                             },
                             replySuggestions = state.replySuggestions,
                             goalConversationId = conversationKey,
+                            onStartGoal = { goalText ->
+                                onAction(AgentHomeAction.StartGoal(goalText))
+                            },
                             onAdvanceGoal = { prompt ->
                                 onAction(AgentHomeAction.AdvanceGoal(prompt))
                             },

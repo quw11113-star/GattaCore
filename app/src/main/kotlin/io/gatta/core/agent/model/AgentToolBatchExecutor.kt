@@ -297,6 +297,8 @@ internal class AgentToolBatchExecutor(
                 attempt = toolExecutor.execute(executionCall)
             }
             attempt
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (throwable: Exception) {
             runController.throwIfCancelled()
             AgentModelClient.ToolResult(

@@ -1,17 +1,13 @@
 package io.gatta.core.ui.components
 
-import io.gatta.core.AppStrings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
@@ -29,30 +25,22 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,39 +50,25 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Contrast
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.lerp
@@ -105,32 +79,22 @@ import top.yukonga.miuix.kmp.blur.textureBlur
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.isUnspecified
-import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -141,46 +105,24 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.gatta.core.R
-import io.gatta.core.agent.model.AgentFileReferencePromptCodec
-import io.gatta.core.agent.overlay.toolDisplayName
 import io.gatta.core.data.model.ReasoningEffort
 import io.gatta.core.data.repository.SpeechSettingsRepository
-import io.gatta.core.ui.markdown.MarkdownTone
-import io.gatta.core.ui.markdown.StaticMarkdown
-import io.gatta.core.ui.markdown.StreamingMarkdown
-import io.gatta.core.ui.markdown.StreamingMarkdownState
-import io.gatta.core.ui.model.AgentChatMessageUi
 import io.gatta.core.ui.model.AgentContextUsageUi
-import io.gatta.core.ui.model.AgentMessageUi
 import io.gatta.core.ui.model.AgentModelPickerUiState
 import io.gatta.core.ui.model.PendingFileReferenceUi
 import io.gatta.core.ui.model.PendingImageUi
 import io.gatta.core.ui.model.QueuedMessageUi
-import io.gatta.core.ui.model.ThinkingMessageUi
-import io.gatta.core.ui.model.ToolActivityMessageUi
-import io.gatta.core.ui.model.ToolActivityStatusUi
-import io.gatta.core.ui.model.ToolSummaryMessageUi
-import io.gatta.core.ui.model.UserMessageUi
 import io.gatta.core.ui.voice.SpeechDictationButton
 import io.gatta.core.ui.voice.SpeechInputFeedback
-import io.gatta.core.ui.voice.SpeechReadAloudButton
 import io.gatta.core.ui.voice.rememberSpeechInput
 import kotlin.math.roundToInt
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.ListPopupDefaults
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
-import top.yukonga.miuix.kmp.basic.RichTooltip
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TooltipAnchorPosition
-import top.yukonga.miuix.kmp.basic.TooltipBox
-import top.yukonga.miuix.kmp.basic.TooltipDefaults
-import top.yukonga.miuix.kmp.basic.rememberTooltipState
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowListPopup
@@ -383,6 +325,7 @@ internal fun InstrumentUnifiedChatDock(
     onOpenModelProviders: () -> Unit = {},
     onSubmit: (String) -> Unit,
     onInterruptAndSubmit: (String) -> Unit = onSubmit,
+    onStartGoal: (String) -> Unit = {},
     onAdvanceGoal: (String) -> Unit = {},
     onSteerQueuedMessage: (String) -> Unit = {},
     onRecallQueuedMessage: (String, String) -> Unit = { _, _ -> },
@@ -407,6 +350,9 @@ internal fun InstrumentUnifiedChatDock(
 
     val goal = AgentGoalStore.get(conversationId)
     var isGoalLoopMode by rememberSaveable(conversationId) { mutableStateOf(goal.active) }
+    LaunchedEffect(goal.active) {
+        if (goal.active) isGoalLoopMode = true
+    }
     val dockContext = LocalContext.current
     LaunchedEffect(dockContext) { io.gatta.core.agent.subagent.AgentCollabStore.init(dockContext) }
     val isGroupChat = io.gatta.core.agent.subagent.AgentCollabStore.isGroupOrPending(conversationId)
@@ -902,8 +848,8 @@ internal fun InstrumentUnifiedChatDock(
                         dictation.cancel()
                         val submittedText = textFieldState.text.toString().trim()
                         textFieldState.clearText()
-                        if (isGoalLoopMode && submittedText.isNotEmpty() && conversationId != null) {
-                            io.gatta.core.agent.taskqueue.LongTaskOrchestrator.startGoal(conversationId, submittedText)
+                        if (isGoalLoopMode && submittedText.isNotEmpty()) {
+                            onStartGoal(submittedText)
                         } else if (interrupt) {
                             onInterruptAndSubmit(submittedText)
                         } else {
@@ -989,7 +935,7 @@ internal fun InstrumentUnifiedChatDock(
                 ) {
                     if (showPrimaryStop) {
                         val spinTransition = rememberInfiniteTransition(label = "stop_ring")
-                        val spinAngle by spinTransition.animateFloat(
+                        val spinAngle = spinTransition.animateFloat(
                             initialValue = 0f,
                             targetValue = 360f,
                             animationSpec = infiniteRepeatable(
@@ -1001,7 +947,7 @@ internal fun InstrumentUnifiedChatDock(
                         Canvas(modifier = Modifier.size(btnSize + 6.dp)) {
                             drawArc(
                                 color = palette.accent,
-                                startAngle = spinAngle,
+                                startAngle = spinAngle.value,
                                 sweepAngle = 90f,
                                 useCenter = false,
                                 style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round),

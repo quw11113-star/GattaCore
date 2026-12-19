@@ -96,7 +96,7 @@ internal fun InstrumentSideTimelineOverlay(
                     val parsed = AgentFileReferencePromptCodec.parse(msg.content)
                     val clean = parsed.request
                         .ifBlank { msg.content }
-                        .replace(Regex("\\s+"), " ")
+                        .replace(TIMELINE_WHITESPACE_REGEX, " ")
                         .trim()
                         .ifBlank { roundFallback }
                     add(
@@ -377,3 +377,5 @@ internal fun InstrumentSideTimelineOverlay(
         }
     }
 }
+
+private val TIMELINE_WHITESPACE_REGEX = Regex("\\s+")

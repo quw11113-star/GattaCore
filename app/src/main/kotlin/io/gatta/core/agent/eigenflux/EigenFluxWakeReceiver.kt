@@ -30,14 +30,14 @@ internal class EigenFluxWakeReceiver : BroadcastReceiver() {
         if (intent.action != EigenFluxScheduler.ACTION_TICK) return
         val app = context.applicationContext
 
+        if (!EigenFluxLoopState.enabled(app)) return
+
         // ① 先续上链子。哪怕下面全失败，下一次闹钟还在。
         runCatching {
             EigenFluxScheduler.schedule(app, EigenFluxLoopState.intervalMinutes(app))
         }.onFailure {
             AndroidAgentLogger.warn("EigenFlux 续排失败：${it.javaClass.simpleName}")
         }
-
-        if (!EigenFluxLoopState.enabled(app)) return
 
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -99,7 +99,7 @@ internal class EigenFluxWakeReceiver : BroadcastReceiver() {
                     result.code.contains("NETWORK", true) -> EigenFluxLoopState.RESULT_NETWORK
                     else -> EigenFluxLoopState.RESULT_OTHER
                 }
-                EigenFluxLoopState.recordRun(context, code, result.message.length)
+                EigenFluxLoopState.recordRun(context, code, 0)
             }
         }
     }

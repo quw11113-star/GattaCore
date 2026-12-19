@@ -104,10 +104,11 @@ internal class GattaAssistantOverlayService : Service(), LifecycleOwner, SavedSt
     private var speechSettings by mutableStateOf<SpeechSettings?>(null)
     private var speechHeld = false
     private val speechForeground by lazy { AssistantSpeechForeground(this) }
-    private val playback by lazy {
+    private val playbackLazy = lazy {
         SpeechPlaybackController(this, scope, beforePlayback = speechForeground::playback, afterPlayback = speechForeground::stop)
     }
-    private val speechInput by lazy {
+    private val playback get() = playbackLazy.value
+    private val speechInputLazy = lazy {
         SpeechInputController(
             context = this,
             scope = scope,
@@ -120,7 +121,8 @@ internal class GattaAssistantOverlayService : Service(), LifecycleOwner, SavedSt
             },
         )
     }
-    private val conversationKey = "gatta_assistant_${UUID.randomUUID()}"
+    private val speechInput get() = speechInputLazy.value
+    private var conversationKey = "gatta_assistant_${UUID.randomUUID()}"
     private var conversationHistory = emptyList<AgentModelClient.ConversationMessage>()
 
     private var windowManager: WindowManager? = null
@@ -239,6 +241,8 @@ internal class GattaAssistantOverlayService : Service(), LifecycleOwner, SavedSt
         inputFocusRequestKey = -1
         inputText = ""
         discardSuggestions()
+        conversationKey = "gatta_assistant_${UUID.randomUUID()}"
+        conversationHistory = emptyList()
         uiState = GattaVoiceUiState()
         hiddenForForegroundOperation = false
         handoffInProgress = false
@@ -400,6 +404,7 @@ internal class GattaAssistantOverlayService : Service(), LifecycleOwner, SavedSt
             title = "GattaAssistantOverlay"
         }
         runCatching { wm.addView(view, params) }.onFailure { throwable ->
+            view.disposeComposition()
             AndroidAgentLogger.warnThrottled("gatta_assistant_overlay_add_failed") {
                 "Gatta assistant overlay addView failed: type=${throwable.javaClass.simpleName}"
             }
@@ -744,8 +749,8 @@ internal class GattaAssistantOverlayService : Service(), LifecycleOwner, SavedSt
 
     private fun removeWindow(onComplete: ((Boolean) -> Unit)? = null) {
         entryInputPending = false
-        playback.stop()
-        speechInput.cancel()
+        if (playbackLazy.isInitialized()) playbackLazy.value.stop()
+        if (speechInputLazy.isInitialized()) speechInputLazy.value.cancel()
         speechState = GattaSpeechState()
         unregisterSystemBackCallback()
         detachingWindowView?.let { detachingView ->
@@ -778,27 +783,29 @@ internal class GattaAssistantOverlayService : Service(), LifecycleOwner, SavedSt
         detachingWindowView = view
         view.addOnAttachStateChangeListener(attachListener)
 
-        val removed = runCatching {
-            (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)
-                ?.hideSoftInputFromWindow(view.windowToken, 0)
-            wm.removeView(view)
-            view.disposeComposition()
-            true
-        }.getOrElse { throwable ->
-            view.removeOnAttachStateChangeListener(attachListener)
-            AndroidAgentLogger.warnThrottled("gatta_assistant_overlay_remove_failed") {
-                "Gatta assistant overlay removeView failed: type=${throwable.javaClass.simpleName}"
+        val removed = try {
+            runCatching {
+                (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)
+                    ?.hideSoftInputFromWindow(view.windowToken, 0)
+                wm.removeView(view)
+                true
+            }.getOrElse { throwable ->
+                view.removeOnAttachStateChangeListener(attachListener)
+                AndroidAgentLogger.warnThrottled("gatta_assistant_overlay_remove_failed") {
+                    "Gatta assistant overlay removeView failed: type=${throwable.javaClass.simpleName}"
+                }
+                false
             }
-            false
+        } finally {
+            runCatching { view.disposeComposition() }
+            windowView = null
+            windowParams = null
+            windowManager = null
         }
         if (!removed) {
             finishWindowDetach(success = false)
             return
         }
-
-        windowView = null
-        windowParams = null
-        windowManager = null
         if (!view.isAttachedToWindow) {
             view.removeOnAttachStateChangeListener(attachListener)
             finishWindowDetach(success = true)

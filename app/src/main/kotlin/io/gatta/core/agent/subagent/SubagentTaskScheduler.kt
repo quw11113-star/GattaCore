@@ -58,7 +58,12 @@ internal class SubagentTaskScheduler(
         scope.launch {
             while (started.get()) {
                 delay(CLEANUP_INTERVAL_MS)
-                runCatching { repository.cleanupExpired() }
+                try {
+                    repository.cleanupExpired()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                }
             }
         }
     }
@@ -273,7 +278,14 @@ internal class SubagentTaskScheduler(
         val previous = lastProgressAt[taskId] ?: Long.MIN_VALUE
         if (stamp - previous < PROGRESS_MIN_INTERVAL_MS) return
         lastProgressAt[taskId] = stamp
-        scope.launch { runCatching { repository.updateProgress(taskId, action) } }
+        scope.launch {
+            try {
+                repository.updateProgress(taskId, action)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun publishCompletion(

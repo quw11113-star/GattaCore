@@ -433,7 +433,7 @@ internal class AgentRuntimeRunExecutor(
         } catch (throwable: Throwable) {
             // 失败时历史是否完整落盘不确定，放弃固定的记忆快照；记忆未变时重新注入的内容逐字节相同。
             ConversationMemoryPins.forget(memoryConversationId)
-            cancelled = runController.isCancelled || throwable is AgentRunCancelledException
+            cancelled = runController.isCancelled || throwable.hasCancellationInCauseChain()
             val modelFailure = throwable as? AgentModelExecutionException
             val message = if (cancelled) {
                 "已停止"

@@ -332,13 +332,17 @@ def _start_bg_job(cmd: str, cwd: str | None = None, shell: str = "powershell") -
         text=True,
         creationflags=CREATE_NO_WINDOW,
     )
-    if use_cmd:
-        proc = subprocess.Popen(cmd, shell=True, **common)
-    else:
-        proc = subprocess.Popen(
-            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", cmd],
-            **common,
-        )
+    try:
+        if use_cmd:
+            proc = subprocess.Popen(cmd, shell=True, **common)
+        else:
+            proc = subprocess.Popen(
+                ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", cmd],
+                **common,
+            )
+    except Exception:
+        log_file.close()
+        raise
     record: dict[str, Any] = {
         "job_id": job_id,
         "pid": proc.pid,

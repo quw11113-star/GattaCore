@@ -76,7 +76,6 @@ internal class AgentContextSession(
     private fun publishSnapshot(candidate: JSONArray = messages) {
         if (!compacted) return
         val snapshot = createSnapshot(candidate)
-        snapshot.encode()
         onContextSnapshot(snapshot)
         committedSnapshot = snapshot
     }

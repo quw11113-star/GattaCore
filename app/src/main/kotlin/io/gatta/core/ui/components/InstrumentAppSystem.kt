@@ -4,15 +4,10 @@ import android.content.Context
 import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
 import io.gatta.core.R
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,7 +19,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,16 +37,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -67,7 +55,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -183,95 +170,7 @@ internal object InstrumentType {
 }
 
 // =============================================================================
-// 3. 全局底部 5 分区精密仪器导航栏（替换 NextSkeletonApp 中的旧 BottomItem）
-// =============================================================================
-
-enum class InstrumentNavTab(@StringRes val labelRes: Int, val icon: ImageVector) {
-    CHAT(R.string.instrument_nav_chat, Icons.Rounded.ChatBubbleOutline),
-    WORK(R.string.instrument_nav_work, Icons.Rounded.Terminal),
-    ABILITY(R.string.instrument_nav_ability, Icons.Rounded.Build),
-    MEMORY(R.string.instrument_nav_memory, Icons.Rounded.Memory),
-    SETTINGS(R.string.instrument_nav_settings, Icons.Rounded.Settings),
-}
-
-@Composable
-internal fun InstrumentSectionBottomBar(
-    selected: InstrumentNavTab,
-    onSelect: (InstrumentNavTab) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalInstrumentPalette.current
-    val haptic = LocalHapticFeedback.current
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(palette.headerBg)
-            .navigationBarsPadding(),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.5.dp)
-                .background(palette.lineSubtle),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            InstrumentNavTab.entries.forEach { tab ->
-                val isSelected = tab == selected
-                val tabLabel = stringResource(tab.labelRes)
-                val tint by animateColorAsState(
-                    targetValue = if (isSelected) palette.accent else palette.textMuted,
-                    animationSpec = tween(160),
-                    label = "nav_tab_tint",
-                )
-                val pillBg by animateColorAsState(
-                    targetValue = if (isSelected) palette.accentSoft else Color.Transparent,
-                    animationSpec = tween(160),
-                    label = "nav_tab_bg",
-                )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 3.dp, vertical = 5.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(pillBg)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(tab)
-                        }
-                        .padding(vertical = 5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tabLabel,
-                        modifier = Modifier.size(18.dp),
-                        tint = tint,
-                    )
-                    Text(
-                        text = tabLabel,
-                        style = InstrumentType.monoCaption.copy(
-                            fontSize = 9.5.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        color = tint,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
-}
-
-// =============================================================================
-// 4. 全应用二级页统一仪器顶栏（内置 statusBarsPadding 防重叠）
+// 3. 全应用二级页统一仪器顶栏（内置 statusBarsPadding 防重叠）
 // =============================================================================
 
 @Composable
@@ -639,52 +538,6 @@ internal fun InstrumentStatusBadge(
             color = fg,
             maxLines = 1,
         )
-    }
-}
-
-@Composable
-internal fun InstrumentMetricTile(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    caption: String? = null,
-    valueColor: Color? = null,
-    onClick: (() -> Unit)? = null,
-) {
-    val palette = LocalInstrumentPalette.current
-    Column(
-        modifier = modifier
-            .instrumentSurface(
-                shape = RoundedCornerShape(16.dp),
-                elevation = InstrumentElevation.Raised,
-            )
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = label,
-            style = InstrumentType.sectionHeader.copy(fontSize = 11.sp),
-            color = palette.textMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = value,
-            style = InstrumentType.monoBody.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
-            color = valueColor ?: palette.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (!caption.isNullOrBlank()) {
-            Text(
-                text = caption,
-                style = InstrumentType.caption,
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 
@@ -1298,131 +1151,6 @@ internal fun InstrumentTaskProgressCard(
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-// =============================================================================
-// 9. 极简仪器风左侧会话抽屉骨架（可用于升级 ChatHomeDrawer）
-// =============================================================================
-
-@Composable
-internal fun InstrumentDrawerScrimContainer(
-    visible: Boolean,
-    onDismiss: () -> Unit,
-    drawerWidth: Dp = 286.dp,
-    headerTitle: String = "SESSIONS · THREADS",
-    onNewConversation: () -> Unit,
-    footerContent: @Composable ColumnScope.() -> Unit,
-    listContent: @Composable ColumnScope.() -> Unit,
-) {
-    val palette = LocalInstrumentPalette.current
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150)),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.54f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-        )
-    }
-
-    AnimatedVisibility(
-        visible = visible,
-        enter = slideInHorizontally(tween(240)) { -it },
-        exit = slideOutHorizontally(tween(200)) { -it },
-    ) {
-        Column(
-            modifier = Modifier
-                .width(drawerWidth)
-                .fillMaxHeight()
-                .background(palette.elevated)
-                .border(0.75.dp, palette.lineStrong)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = headerTitle,
-                        style = InstrumentType.sectionHeader,
-                        color = palette.textMuted,
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.action_close),
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clickable(onClick = onDismiss),
-                        tint = palette.textSecondary,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.accent)
-                        .clickable(onClick = onNewConversation)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = Color.White,
-                        )
-                        Text(
-                            text = stringResource(R.string.instrument_action_new_conversation),
-                            style = InstrumentType.monoBody.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White,
-                        )
-                    }
-                    Text(
-                        text = "NEW",
-                        style = InstrumentType.monoBadge,
-                        color = Color.White.copy(alpha = 0.85f),
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    content = listContent,
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                InstrumentHairlineDivider(horizontalInset = 0.dp)
-                Spacer(Modifier.height(2.dp))
-                footerContent()
             }
         }
     }

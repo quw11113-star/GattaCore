@@ -67,7 +67,9 @@ internal object AgentWireText {
                 val copy = Bundle(original)
                 localCopy = copy
                 original.keySet().filter { it.endsWith(FD_SUFFIX) }.forEach { key ->
-                    copy.putParcelable(key, original.getParcelable(key, ParcelFileDescriptor::class.java)!!.dup())
+                    original.getParcelable(key, ParcelFileDescriptor::class.java)?.dup()?.let { duped ->
+                        copy.putParcelable(key, duped)
+                    } ?: copy.remove(key)
                 }
                 message.data = copy
             }
@@ -81,7 +83,7 @@ internal object AgentWireText {
 
     fun close(bundle: Bundle) {
         bundle.keySet().filter { it.endsWith(FD_SUFFIX) }.forEach { key ->
-            bundle.getParcelable(key, ParcelFileDescriptor::class.java)?.close()
+            runCatching { bundle.getParcelable(key, ParcelFileDescriptor::class.java)?.close() }
             bundle.remove(key)
         }
     }

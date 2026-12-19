@@ -103,10 +103,11 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
             baseUrl = config.baseUrl,
             providerType = config.providerType,
         )
+        val formattedMessages = OpenAiRequestMessages.forChatCompletions(messages)
         return JSONObject()
             .put("model", config.model)
             .put("stream", true)
-            .put("messages", OpenAiRequestMessages.forChatCompletions(messages))
+            .put("messages", formattedMessages)
             .also { request ->
                 // 小模型模式：tools 为空时不发送 tools/tool_choice。
                 // 部分后端（如 llama.cpp）对空 tools 数组直接返回 400，导致请求根本跑不通。
@@ -126,8 +127,8 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
                     // 代理按请求头路由模型，正文必须与同一配置一致，并保持订阅所需的流式调用。
                     request.put("model", config.model)
                     request.put("stream", true)
-                    request.put("messages", OpenAiRequestMessages.forChatCompletions(messages))
-                    if (tools.length() > 0) {
+                    request.put("messages", formattedMessages)
+                    if (tools.length() > 0 && !config.limitedTools) {
                         request.put("tools", tools)
                         request.put("tool_choice", "auto")
                     } else {

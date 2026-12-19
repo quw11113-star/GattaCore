@@ -35,6 +35,7 @@ import io.gatta.core.data.model.Settings
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -48,131 +49,69 @@ internal object SettingsDataStore {
     private val EIGENFLUX_SETTINGS = stringPreferencesKey("eigenflux_settings_v1")
     private val speechJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    fun speechSettingsFlow(): Flow<SpeechSettings> {
-        ensureInitialized()
-        return dataStore.data.map { prefs ->
-            prefs[SPEECH_SETTINGS]?.let { speechJson.decodeFromString<SpeechSettings>(it) }
-                ?: SpeechSettings()
-        }
-    }
-
-    suspend fun speechSettings() = speechSettingsFlow().first()
-
-    suspend fun setSpeechSettings(settings: SpeechSettings) {
-        ensureInitialized()
-        dataStore.edit { it[SPEECH_SETTINGS] = speechJson.encodeToString(settings) }
-    }
-
-    fun webToolsSettingsFlow(): Flow<WebToolsSettings> {
+    private inline fun <reified T> jsonPreferenceFlow(
+        key: Preferences.Key<String>,
+        crossinline defaultValue: () -> T,
+    ): Flow<T> {
         ensureInitialized()
         return dataStore.data
             .catch { cause ->
                 if (cause is IOException) emit(emptyPreferences()) else throw cause
             }
             .map { prefs ->
-                prefs[WEB_TOOLS_SETTINGS]?.let { raw ->
-                    runCatching { speechJson.decodeFromString<WebToolsSettings>(raw) }.getOrNull()
-                } ?: WebToolsSettings()
+                prefs[key]?.let { raw ->
+                    runCatching { speechJson.decodeFromString<T>(raw) }.getOrNull()
+                } ?: defaultValue()
             }
+            .distinctUntilChanged()
     }
 
+    private suspend inline fun <reified T> setJsonPreference(
+        key: Preferences.Key<String>,
+        value: T,
+    ) {
+        ensureInitialized()
+        dataStore.edit { it[key] = speechJson.encodeToString(value) }
+    }
+
+    fun speechSettingsFlow(): Flow<SpeechSettings> = jsonPreferenceFlow(SPEECH_SETTINGS, ::SpeechSettings)
+    suspend fun speechSettings(): SpeechSettings = speechSettingsFlow().first()
+    suspend fun setSpeechSettings(settings: SpeechSettings) = setJsonPreference(SPEECH_SETTINGS, settings)
+
+    fun webToolsSettingsFlow(): Flow<WebToolsSettings> = jsonPreferenceFlow(WEB_TOOLS_SETTINGS, ::WebToolsSettings)
     suspend fun webToolsSettings(): WebToolsSettings = webToolsSettingsFlow().first()
+    suspend fun setWebToolsSettings(settings: WebToolsSettings) = setJsonPreference(WEB_TOOLS_SETTINGS, settings)
 
-    suspend fun setWebToolsSettings(settings: WebToolsSettings) {
-        ensureInitialized()
-        dataStore.edit { it[WEB_TOOLS_SETTINGS] = speechJson.encodeToString(settings) }
-    }
-
-    fun pcControlSettingsFlow(): Flow<PcControlSettings> {
-        ensureInitialized()
-        return dataStore.data
-            .catch { cause ->
-                if (cause is IOException) emit(emptyPreferences()) else throw cause
-            }
-            .map { prefs ->
-                prefs[PC_CONTROL_SETTINGS]?.let { raw ->
-                    runCatching { speechJson.decodeFromString<PcControlSettings>(raw) }.getOrNull()
-                } ?: PcControlSettings()
-            }
-    }
-
+    fun pcControlSettingsFlow(): Flow<PcControlSettings> = jsonPreferenceFlow(PC_CONTROL_SETTINGS, ::PcControlSettings)
     suspend fun pcControlSettings(): PcControlSettings = pcControlSettingsFlow().first()
+    suspend fun setPcControlSettings(settings: PcControlSettings) = setJsonPreference(PC_CONTROL_SETTINGS, settings)
 
-    suspend fun setPcControlSettings(settings: PcControlSettings) {
-        ensureInitialized()
-        dataStore.edit { it[PC_CONTROL_SETTINGS] = speechJson.encodeToString(settings) }
-    }
-
-    fun eigenFluxSettingsFlow(): Flow<EigenFluxSettings> {
-        ensureInitialized()
-        return dataStore.data
-            .catch { cause ->
-                if (cause is IOException) emit(emptyPreferences()) else throw cause
-            }
-            .map { prefs ->
-                prefs[EIGENFLUX_SETTINGS]?.let { raw ->
-                    runCatching { speechJson.decodeFromString<EigenFluxSettings>(raw) }.getOrNull()
-                } ?: EigenFluxSettings()
-            }
-    }
-
+    fun eigenFluxSettingsFlow(): Flow<EigenFluxSettings> = jsonPreferenceFlow(EIGENFLUX_SETTINGS, ::EigenFluxSettings)
     suspend fun eigenFluxSettings(): EigenFluxSettings = eigenFluxSettingsFlow().first()
+    suspend fun setEigenFluxSettings(settings: EigenFluxSettings) = setJsonPreference(EIGENFLUX_SETTINGS, settings)
 
-    suspend fun setEigenFluxSettings(settings: EigenFluxSettings) {
-        ensureInitialized()
-        dataStore.edit { it[EIGENFLUX_SETTINGS] = speechJson.encodeToString(settings) }
-    }
-
-    fun subagentSettingsFlow(): Flow<SubagentSettings> {
-        ensureInitialized()
-        return dataStore.data
-            .catch { cause ->
-                if (cause is IOException) emit(emptyPreferences()) else throw cause
-            }
-            .map { prefs ->
-                prefs[SUBAGENT_SETTINGS]?.let { raw ->
-                    runCatching { speechJson.decodeFromString<SubagentSettings>(raw) }.getOrNull()
-                } ?: SubagentSettings()
-            }
-    }
-
+    fun subagentSettingsFlow(): Flow<SubagentSettings> = jsonPreferenceFlow(SUBAGENT_SETTINGS, ::SubagentSettings)
     suspend fun subagentSettings(): SubagentSettings = subagentSettingsFlow().first()
+    suspend fun setSubagentSettings(settings: SubagentSettings) = setJsonPreference(SUBAGENT_SETTINGS, settings)
 
     fun subagentMaxConcurrencyFlow(): Flow<Int> {
         ensureInitialized()
         return dataStore.data
             .catch { cause -> if (cause is IOException) emit(emptyPreferences()) else throw cause }
             .map { prefs -> (prefs[SUBAGENT_MAX_CONCURRENCY] ?: 3).coerceIn(1, 8) }
+            .distinctUntilChanged()
     }
 
     suspend fun setSubagentMaxConcurrency(value: Int) {
         ensureInitialized()
         dataStore.edit { it[SUBAGENT_MAX_CONCURRENCY] = value.coerceIn(1, 8) }
     }
-    suspend fun setSubagentSettings(settings: SubagentSettings) {
-        ensureInitialized()
-        dataStore.edit { it[SUBAGENT_SETTINGS] = speechJson.encodeToString(settings) }
-    }
 
-    fun imageGenerationSettingsFlow(): Flow<ImageGenerationSettings> {
-        ensureInitialized()
-        return dataStore.data
-            .catch { cause ->
-                if (cause is IOException) emit(emptyPreferences()) else throw cause
-            }
-            .map { prefs ->
-                prefs[IMAGE_GENERATION_SETTINGS]?.let { raw ->
-                    runCatching { speechJson.decodeFromString<ImageGenerationSettings>(raw) }.getOrNull()
-                } ?: ImageGenerationSettings()
-            }
-    }
-
+    fun imageGenerationSettingsFlow(): Flow<ImageGenerationSettings> =
+        jsonPreferenceFlow(IMAGE_GENERATION_SETTINGS, ::ImageGenerationSettings)
     suspend fun imageGenerationSettings(): ImageGenerationSettings = imageGenerationSettingsFlow().first()
-
-    suspend fun setImageGenerationSettings(settings: ImageGenerationSettings) {
-        ensureInitialized()
-        dataStore.edit { it[IMAGE_GENERATION_SETTINGS] = speechJson.encodeToString(settings) }
-    }
+    suspend fun setImageGenerationSettings(settings: ImageGenerationSettings) =
+        setJsonPreference(IMAGE_GENERATION_SETTINGS, settings)
 
     private const val STORE_NAME = "gatta_settings"
 
@@ -236,7 +175,9 @@ internal object SettingsDataStore {
 
     suspend fun officialModelCatalogRevision(): Int {
         ensureInitialized()
-        return dataStore.data.first()[OFFICIAL_MODEL_CATALOG_REVISION] ?: 0
+        return dataStore.data
+            .catch { cause -> if (cause is IOException) emit(emptyPreferences()) else throw cause }
+            .first()[OFFICIAL_MODEL_CATALOG_REVISION] ?: 0
     }
 
     suspend fun setOfficialModelCatalogRevision(revision: Int) {
@@ -260,10 +201,10 @@ internal object SettingsDataStore {
     }
 
     fun selectedProviderIdFlow(): Flow<String?> =
-        settingsFlow().map { it.selectedProviderId }
+        settingsFlow().map { it.selectedProviderId }.distinctUntilChanged()
 
     fun selectedModelIdFlow(): Flow<String?> =
-        settingsFlow().map { it.selectedModelId }
+        settingsFlow().map { it.selectedModelId }.distinctUntilChanged()
 
     suspend fun selectedModelIdForProvider(providerId: String): String? {
         ensureInitialized()
@@ -280,7 +221,7 @@ internal object SettingsDataStore {
     }
 
     fun memoryEnabledFlow(): Flow<Boolean> =
-        settingsFlow().map { it.memoryEnabled }
+        settingsFlow().map { it.memoryEnabled }.distinctUntilChanged()
 
     fun linuxDistributionFlow(): Flow<String?> {
         ensureInitialized()
@@ -307,7 +248,7 @@ internal object SettingsDataStore {
     }
 
     fun appearanceSettingsFlow(): Flow<AppearanceSettings> =
-        settingsFlow().map { it.appearance }
+        settingsFlow().map { it.appearance }.distinctUntilChanged()
 
     suspend fun setSelectedProviderId(id: String?) {
         updateSettings { it.copy(selectedProviderId = id) }
@@ -361,7 +302,7 @@ internal object SettingsDataStore {
     }
 
     fun readingSettingsFlow(): Flow<ReadingSettings> =
-        settingsFlow().map { it.reading }
+        settingsFlow().map { it.reading }.distinctUntilChanged()
 
     suspend fun setReadingSettings(settings: ReadingSettings) {
         updateSettings { it.copy(reading = settings.normalized()) }

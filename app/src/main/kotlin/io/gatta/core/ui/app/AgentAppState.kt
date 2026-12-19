@@ -1208,6 +1208,30 @@ internal class AgentAppState(
      * 目标挂在 agent 身上（按会话隔离），界面只负责显示和查看进度；
      * 推进由 agent 自己驱动，用户不需要（也不应该）每步都看到一条新消息。
      */
+    fun startGoalLoop(goalText: String) {
+        val cleanGoal = goalText.trim()
+        if (cleanGoal.isEmpty()) return
+        if (!homeState.isConversationLoaded || homeState.isCompacting ||
+            selectedConversationId in pendingConversationDeletes) return
+        if (selectedConversationId?.isReadOnlyExternalArchiveConversation() == true) {
+            moveCurrentDraftToNewConversation()
+        }
+        val conversationId = selectedConversationId ?: newConversationId().also { newId ->
+            selectedConversationId = newId
+            if (conversationTitles[newId].isNullOrBlank()) {
+                conversationTitles = conversationTitles + (newId to cleanGoal.take(36))
+            }
+            updateConversation(newId, homeState)
+            conversationPaneState = conversationPaneState.copy(selectedConversationId = newId)
+            refreshConversationSummaries()
+            persistConversations()
+        }
+        if (conversationsById[conversationId] == null) {
+            updateConversation(conversationId, homeState)
+        }
+        io.gatta.core.agent.taskqueue.LongTaskOrchestrator.startGoal(conversationId, cleanGoal)
+    }
+
     fun submitGoalAdvance(prompt: String) {
         val conversationId = selectedConversationId ?: return
         dispatchHiddenGoalOrReportTurn(conversationId, prompt)
@@ -1846,6 +1870,7 @@ internal class AgentAppState(
     }
 
     fun attachImage(uri: String) {
+        val ownerVersion = fileAttachmentOwnerVersion
         scope.launch(Dispatchers.IO) {
             try {
                 val image = AgentImageCodec.fromReference(
@@ -1876,6 +1901,7 @@ internal class AgentAppState(
                     absolutePath = absolutePath,
                 )
                 withContext(Dispatchers.Main) {
+                    if (ownerVersion != fileAttachmentOwnerVersion) return@withContext
                     updateCurrentConversation(homeState.copy(pendingImages = homeState.pendingImages + pending))
                 }
             } finally {

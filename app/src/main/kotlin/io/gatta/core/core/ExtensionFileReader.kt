@@ -1,6 +1,7 @@
 package io.gatta.core.core
 
 import android.content.Context
+import io.gatta.core.agent.terminal.shellQuote
 import android.os.Build
 import android.os.Environment
 import io.gatta.core.agent.device.BoundedRootCommandExecutor
@@ -156,5 +157,4 @@ internal class ExtensionFileReader(
 
     private fun shizukuList(dirPath: String): List<String>? = null
 
-    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 }

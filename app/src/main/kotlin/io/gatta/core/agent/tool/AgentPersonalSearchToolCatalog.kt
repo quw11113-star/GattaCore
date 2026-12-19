@@ -1,8 +1,7 @@
 package io.gatta.core.agent.tool
 
-import io.gatta.core.agent.model.AgentToolSchema
-
 import io.gatta.core.agent.context.PersonalSearchTools
+import io.gatta.core.agent.model.AgentToolSchema
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -21,7 +20,7 @@ internal object AgentPersonalSearchToolCatalog {
             function(
                 "read_personal_item",
                 "使用个人数据查询返回的 ref 读取索引详情；不能用该引用直接修改原始记录。",
-                JSONObject().put("ref", string("查询结果中的 ref", 160)),
+                AgentToolSchema.props("ref" to AgentToolSchema.str("查询结果中的 ref", maxLength = 160)),
                 "ref",
             )
         )
@@ -41,21 +40,14 @@ internal object AgentPersonalSearchToolCatalog {
     }
 
     fun searchProperties(): JSONObject =
-        JSONObject()
-            .put("query", string("可选关键词", 200))
-            .put("start_time", string("包含的起始时间，带时区偏移的 ISO 8601", 64))
-            .put("end_time", string("不包含的结束时间，带时区偏移的 ISO 8601", 64))
-            .put("limit", JSONObject().put("type", "integer").put("minimum", 1).put("maximum", 30))
-            .put(
-                "offset",
-                JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 10000),
-            )
-            .put(
-                "sort",
-                JSONObject()
-                    .put("type", "string")
-                    .put("enum", JSONArray(listOf("newest", "oldest"))),
-            )
+        AgentToolSchema.props(
+            "query" to AgentToolSchema.str("可选关键词", maxLength = 200),
+            "start_time" to AgentToolSchema.str("包含的起始时间，带时区偏移的 ISO 8601", maxLength = 64),
+            "end_time" to AgentToolSchema.str("不包含的结束时间，带时区偏移的 ISO 8601", maxLength = 64),
+            "limit" to AgentToolSchema.int(min = 1, max = 30),
+            "offset" to AgentToolSchema.int(min = 0, max = 10000),
+            "sort" to AgentToolSchema.enumStr(null, "newest", "oldest"),
+        )
 
     fun function(
         name: String,
@@ -72,7 +64,4 @@ internal object AgentPersonalSearchToolCatalog {
                 .put("required", JSONArray(required.toList()))
                 .put("additionalProperties", false),
         )
-
-    private fun string(description: String, max: Int) =
-        JSONObject().put("type", "string").put("description", description).put("maxLength", max)
 }

@@ -30,9 +30,14 @@ internal data class PendingToolAuthorization(
  * - 目标闭环（自主推进）模式通过 [setGoalLoopActive] 标记，自动免确认直通，不阻塞无人值守闭环。
  */
 internal object ToolAuthorizationHub {
+    private data class WaiterEntry(
+        val pending: PendingToolAuthorization,
+        val continuation: CancellableContinuation<ToolAuthorizationDecision>,
+    )
+
     private val lock = Any()
     private val mutableFlow = MutableStateFlow<PendingToolAuthorization?>(null)
-    private var activeWaiter: Pair<String, CancellableContinuation<ToolAuthorizationDecision>>? = null
+    private val queue = ArrayDeque<WaiterEntry>()
     private val goalLoopActiveConversations = mutableSetOf<String>()
     private var sequence = 0
 
@@ -62,19 +67,18 @@ internal object ToolAuthorizationHub {
     suspend fun requestAndAwait(
         pending: PendingToolAuthorization,
     ): ToolAuthorizationDecision = suspendCancellableCoroutine { continuation ->
-        val superseded: CancellableContinuation<ToolAuthorizationDecision>?
         synchronized(lock) {
-            superseded = activeWaiter?.second
-            activeWaiter = pending.requestId to continuation
-            mutableFlow.value = pending
+            queue.addLast(WaiterEntry(pending, continuation))
+            if (queue.size == 1) {
+                mutableFlow.value = pending
+            }
         }
-        superseded?.resume(ToolAuthorizationDecision.Cancelled)
 
         continuation.invokeOnCancellation {
             synchronized(lock) {
-                if (activeWaiter?.first == pending.requestId) {
-                    activeWaiter = null
-                    mutableFlow.value = null
+                queue.removeAll { it.pending.requestId == pending.requestId }
+                if (mutableFlow.value?.requestId == pending.requestId) {
+                    mutableFlow.value = queue.firstOrNull()?.pending
                 }
             }
         }
@@ -88,11 +92,13 @@ internal object ToolAuthorizationHub {
 
     private fun resolve(requestId: String, decision: ToolAuthorizationDecision) {
         val waiter: CancellableContinuation<ToolAuthorizationDecision>? = synchronized(lock) {
-            val current = activeWaiter
-            if (current != null && current.first == requestId) {
-                activeWaiter = null
-                mutableFlow.value = null
-                current.second
+            val index = queue.indexOfFirst { it.pending.requestId == requestId }
+            if (index >= 0) {
+                val removed = queue.removeAt(index)
+                if (mutableFlow.value?.requestId == requestId) {
+                    mutableFlow.value = queue.firstOrNull()?.pending
+                }
+                removed.continuation
             } else {
                 null
             }
@@ -115,21 +121,36 @@ internal object ToolAuthorizationGuard {
         argumentsJson: String,
         runController: AgentRunController,
         criticalOnly: Boolean = false,
+        interactiveUiAvailable: Boolean = true,
     ): AgentModelClient.ToolResult? {
-        if (!ToolSafetyGatePrefs.isDialogGateEnabled()) return null
+        if (!runCatching { ToolSafetyGatePrefs.isDialogGateEnabled() }.getOrDefault(true)) return null
         val assessment = ToolSafetyPolicy.assess(toolName, argumentsJson) ?: run {
             io.gatta.core.core.AndroidAgentLogger.info("safety-gate: tool=$toolName assessed=SAFE")
             return null
         }
         io.gatta.core.core.AndroidAgentLogger.info(
             "safety-gate: tool=$toolName assessed=${assessment.severity.name} " +
-                "criticalOnly=$criticalOnly risk=${assessment.riskTitle} target=${assessment.targetSummary}",
+                "criticalOnly=$criticalOnly interactive=$interactiveUiAvailable " +
+                "risk=${assessment.riskTitle} target=${assessment.targetSummary}",
         )
         if (criticalOnly && assessment.severity != ToolRiskSeverity.CRITICAL) {
             io.gatta.core.core.AndroidAgentLogger.info("safety-gate: skipped non-critical in relaxed run")
             return null
         }
         runController.throwIfCancelled()
+        if (!interactiveUiAvailable) {
+            return AgentModelClient.ToolResult(
+                JSONObject()
+                    .put("ok", false)
+                    .put("code", "DANGEROUS_COMMAND_REQUIRES_UI_AUTH")
+                    .put(
+                        "message",
+                        "高危系统命令（${assessment.riskTitle}：${assessment.targetSummary}）需要交互界面人工授权，" +
+                            "当前后台/无界面入口无法弹窗确认，已拦截执行。",
+                    )
+                    .toString(),
+            )
+        }
 
         val requestId = ToolAuthorizationHub.nextRequestId()
         val pending = PendingToolAuthorization(

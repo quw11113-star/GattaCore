@@ -352,7 +352,7 @@ internal object PcControlTools {
             )
             "kill" -> PcControlClient.kill(
                 settings,
-                pid = if (inner.has("pid")) inner.optInt("pid") else null,
+                pid = if (inner.has("pid") && !inner.isNull("pid")) inner.optInt("pid") else null,
                 name = inner.optString("name").trim(),
                 jobId = inner.optString("job_id").trim(),
             )
@@ -370,8 +370,8 @@ internal object PcControlTools {
             "mouse" -> PcControlClient.mouse(
                 settings,
                 action = inner.optString("mouse_action", "click"),
-                x = if (inner.has("x")) inner.optInt("x") else null,
-                y = if (inner.has("y")) inner.optInt("y") else null,
+                x = if (inner.has("x") && !inner.isNull("x")) inner.optInt("x") else null,
+                y = if (inner.has("y") && !inner.isNull("y")) inner.optInt("y") else null,
                 button = inner.optString("button", "left"),
                 delta = inner.optInt("delta", 120),
             )

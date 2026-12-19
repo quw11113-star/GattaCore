@@ -98,10 +98,8 @@ internal object EigenFluxClient {
         val request = builder.build()
         try {
             client.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                if (text.length > MAX_BODY) {
-                    return@withContext HttpOutcome.Error("EF_RESPONSE_TOO_LARGE", "响应超过 ${MAX_BODY / 1024} KB")
-                }
+                val text = EigenFluxClient.readBoundedBody(response.body, MAX_BODY)
+                    ?: return@withContext HttpOutcome.Error("EF_RESPONSE_TOO_LARGE", "响应超过 ${MAX_BODY / 1024} KB")
                 HttpOutcome.Body(response.code, text)
             }
         } catch (e: IOException) {
@@ -109,6 +107,22 @@ internal object EigenFluxClient {
         } catch (e: SecurityException) {
             HttpOutcome.Error("EF_NETWORK_PERMISSION", e.message ?: "缺少网络权限")
         }
+    }
+
+    internal fun readBoundedBody(body: okhttp3.ResponseBody, maxChars: Int): String? {
+        val stream = body.byteStream()
+        val buf = ByteArray(8 * 1024)
+        val out = java.io.ByteArrayOutputStream()
+        var total = 0
+        while (true) {
+            val n = stream.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxChars * 4) return null
+            out.write(buf, 0, n)
+        }
+        val text = out.toString(Charsets.UTF_8.name())
+        return if (text.length > maxChars) null else text
     }
 
     private fun parseError(status: Int, text: String): Result.Failure {

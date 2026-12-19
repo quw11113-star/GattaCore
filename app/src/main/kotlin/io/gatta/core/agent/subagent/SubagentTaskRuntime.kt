@@ -1,25 +1,14 @@
 package io.gatta.core.agent.subagent
 
 import android.content.Context
-import io.gatta.core.agent.memory.AgentMemoryContext
-import io.gatta.core.agent.memory.AgentMemoryContextBuilder
-import io.gatta.core.agent.memory.ConversationMemoryPins
-import io.gatta.core.agent.mcp.McpRunSnapshot
 import io.gatta.core.agent.model.AgentConversationCodec
 import io.gatta.core.agent.model.AgentModelClient
 import io.gatta.core.agent.runtime.AgentExecutionService
 import io.gatta.core.agent.runtime.AgentEvent
 import io.gatta.core.agent.runtime.AgentRunController
-import io.gatta.core.agent.skill.SkillCompatibilityChecker
-import io.gatta.core.agent.skill.SkillContext
-import io.gatta.core.agent.skill.SkillRuntime
-import io.gatta.core.agent.skill.SkillScopeStore
-import io.gatta.core.agent.skill.PublicGitHubSkillSource
-import io.gatta.core.agent.model.AgentHttpClient
 import io.gatta.core.agent.tool.AgentToolCapabilities
 import io.gatta.core.core.AndroidAgentLogger
 import io.gatta.core.data.db.GattaDatabase
-import io.gatta.core.data.repository.AgentMemoryRepository
 import io.gatta.core.data.repository.RuntimeConfigRepository
 import io.gatta.core.data.repository.SubagentTaskSettingsRepository
 import kotlinx.coroutines.Dispatchers
@@ -176,14 +165,9 @@ private class DetachedSubagentTaskWorker(
         } else {
             null
         }
-        // 失败信息里要能一眼看出是哪个预设、哪个模型挂了：
-        // 之前 explore 绑到一个持续 503 的模型，7 次失败只显示「接口返回 HTTP 503」，
-        // 排查时完全看不出根因在配置上。这里只做本地配置查询，不发网络请求。
         // 失败信息里要能一眼看出是哪个预设、哪个模型挂了：之前 explore 绑到一个持续 503 的模型，
         // 7 次失败只显示「接口返回 HTTP 503」，排查时完全看不出根因在配置上。
-        // 不能用 environmentFactory.configProvider —— 它是 DetachedSubagentExecutionEnvironmentFactory
-        // 的 private 构造参数（编译期 Cannot access ... it is private）。
-        // 这里复用 execute 作用域里已有的 config，走与建环境时同一条 subagentRuntimeConfig 解析。
+        // 复用 execute 作用域里已有的 config，走与建环境时同一条 subagentRuntimeConfig 解析。
         val modelLabel: String = try {
             val resolvedConfig = RuntimeConfigRepository.subagentRuntimeConfig(config, profile.name)
             if (resolvedConfig.modelDisplayName.isNotBlank()) resolvedConfig.modelDisplayName else resolvedConfig.model

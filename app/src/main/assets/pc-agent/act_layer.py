@@ -176,12 +176,13 @@ class _WarmPsSession:
             done_event = threading.Event()
             error_holder: list[Exception] = []
 
+            proc = self.proc
             def _reader():
                 nonlocal exit_code
                 try:
                     prefix = f"{sentinel}:"
                     while True:
-                        raw_line = self.proc.stdout.readline()
+                        raw_line = proc.stdout.readline()
                         if not raw_line:
                             raise EOFError("PowerShell process exited unexpectedly")
                         line = raw_line.decode("utf-8", errors="replace")
@@ -488,7 +489,7 @@ def _load_gitignore_rules(root: Path) -> list[tuple[bool, bool, bool, re.Pattern
                 i += 1
         body = "".join(body_parts)
         prefix = r"^" if (anchored or "/" in line) else r"(?:^|.*/)"
-        suffix = r"(?:/.*)?$" if dir_only else r"(?:/.*)?$"
+        suffix = r"(?:/.*)?$"
         try:
             rx = re.compile(prefix + body + suffix, flags)
             rules.append((negated, dir_only, anchored, rx))
@@ -1262,11 +1263,11 @@ def act_apply_patch(
                 new_rel = _strip_diff_prefix(lines[i + 1][4:])
                 i += 2
                 hunks_u: list[list[str]] = []
-                while i < len(lines) and not lines[i].startswith("--- "):
+                while i < len(lines) and not (lines[i].startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ ")):
                     if lines[i].startswith("@@ "):
                         h = [lines[i]]
                         i += 1
-                        while i < len(lines) and not lines[i].startswith("@@ ") and not lines[i].startswith("--- "):
+                        while i < len(lines) and not lines[i].startswith("@@ ") and not (lines[i].startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ ")):
                             h.append(lines[i])
                             i += 1
                         hunks_u.append(h)
@@ -2247,7 +2248,7 @@ _BRACE_DECL_PATTERNS: dict[str, list[tuple[str, re.Pattern[str]]]] = {
         ("method", re.compile(r"^\s*(?:(?:public|private|protected|static|readonly|async|override|get|set)\s+)+([A-Za-z_][A-Za-z0-9_]*)\s*\(")),
     ],
     "go": [
-        ("type", re.compile(r"^\s*type\s+([A-Za-z_][A-Za-z0-9_]*)\s+(struct|interface)\b")),
+        ("type", re.compile(r"^\s*type\s+(?:([A-Za-z_][A-Za-z0-9_]*)\s+(?:struct|interface)\b)")),
         ("function", re.compile(r"^\s*func\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\(")),
     ],
     "rust": [

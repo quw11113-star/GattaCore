@@ -1,6 +1,7 @@
 package io.gatta.core.agent.tool
 
 import android.content.Context
+import io.gatta.core.agent.terminal.shellQuote
 import android.net.Uri
 import io.gatta.core.agent.device.BoundedRootCommandExecutor
 import io.gatta.core.agent.device.BoundedFileCopy
@@ -121,8 +122,6 @@ internal class AgentImageTools(
         content: String,
         images: List<AgentModelClient.ModelImage> = emptyList(),
     ) = AgentModelClient.ToolResult(content = content, images = images, sensitive = true)
-
-    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     private enum class ImageSourceKind {
         File,

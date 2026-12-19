@@ -1,6 +1,7 @@
 package io.gatta.core.agent.device
 
 import android.content.Context
+import io.gatta.core.agent.terminal.shellQuote
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -313,8 +314,6 @@ internal class AgentFileReferenceGateway(
                 append("printf '%s\\n%s' \"\$gatta_kind\" \"\$gatta_path\"")
             }
         }
-
-        private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
         private const val KIND_FILE = "file"
         private const val KIND_DIRECTORY = "directory"

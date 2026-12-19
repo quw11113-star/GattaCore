@@ -91,8 +91,6 @@ import io.gatta.core.ui.components.ChatHomeDrawer
 import io.gatta.core.ui.components.GattaPreferenceTheme
 import io.gatta.core.ui.components.InstrumentChatTopBar
 import io.gatta.core.ui.components.InstrumentMotion
-import io.gatta.core.ui.components.InstrumentNavTab
-import io.gatta.core.ui.components.InstrumentSectionBottomBar
 import io.gatta.core.ui.components.InstrumentSurfaceMode
 import io.gatta.core.ui.components.InstrumentSurfaceStore
 import io.gatta.core.ui.components.InstrumentThemeHost
@@ -178,7 +176,6 @@ internal fun NextSkeletonApp(
     val backStack = rememberNavBackStack<AppRoute>(AppRoute.Home)
     val navigator = remember(backStack) { AgentNavigator(backStack) }
     val requestExecutionNotifications = rememberExecutionNotificationRequest()
-    var showConversationPicker by remember { mutableStateOf(false) }
     var showHomeDrawer by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<String?>(null) }
     var renameTarget by remember { mutableStateOf<String?>(null) }
@@ -347,6 +344,10 @@ internal fun NextSkeletonApp(
                                     state = agentState.homeState,
                                     modelPickerState = agentState.modelPickerState,
                                     conversationKey = agentState.conversationPaneState.selectedConversationId,
+                                    isLoadingConversation = agentState.isLoadingConversation,
+                                    conversationLoadFailed = agentState.conversationLoadFailed,
+                                    historyLoadState = agentState.historyLoadState,
+                                    isDrawerOpen = showHomeDrawer,
                                     onAction = { action ->
                                         AgentHomeActionHandler.handle(
                                             action = action,
@@ -789,101 +790,6 @@ internal fun NextSkeletonApp(
     }
 
     val colors = MiuixTheme.colorScheme
-    if (showConversationPicker) {
-        WindowDialog(
-            show = true,
-            cornerRadius = DialogDefaults.CornerRadius,
-            title = stringResource(R.string.chat_picker_sessions),
-            onDismissRequest = { showConversationPicker = false },
-        ) {
-            Column {
-                Text(
-                    text = stringResource(R.string.chat_picker_new),
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        agentState.createConversation()
-                        showConversationPicker = false
-                    }.padding(vertical = 13.dp),
-                    color = colors.onSurface,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    text = stringResource(R.string.chat_picker_model_providers),
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        showConversationPicker = false
-                        navigator.push(AppRoute.ModelProviders)
-                    }.padding(vertical = 13.dp),
-                    color = colors.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.chat_picker_bg_tasks),
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        showConversationPicker = false
-                        navigator.push(AppRoute.SubagentTaskCenter)
-                    }.padding(vertical = 13.dp),
-                    color = colors.onSurface,
-                )
-                Box(
-                    Modifier.fillMaxWidth().padding(vertical = 6.dp)
-                        .height(1.dp).background(colors.outline.copy(alpha = 0.2f)),
-                )
-                LazyColumn(modifier = Modifier.fillMaxWidth().sizeIn(maxHeight = 380.dp)) {
-                    items(conversationPaneState.conversations, key = { it.id }) { conversation ->
-                        val isCurrent = conversation.id == conversationPaneState.selectedConversationId
-                        Row(
-                            modifier = Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    agentState.selectConversation(conversation.id)
-                                    showConversationPicker = false
-                                }
-                                .padding(vertical = 11.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = conversation.title.ifBlank { conversation.preview },
-                                    color = if (isCurrent) colors.primary else colors.onSurface,
-                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                )
-                                if (isCurrent) {
-                                    Text(
-                                        text = stringResource(R.string.chat_picker_current_session),
-                                        style = MiuixTheme.textStyles.footnote2,
-                                        color = colors.onSurfaceVariantSummary,
-                                    )
-                                }
-                            }
-                            Box(
-                                modifier = Modifier.size(34.dp).clip(CircleShape)
-                                    .clickable { renameTarget = conversation.id },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = stringResource(R.string.action_rename),
-                                    modifier = Modifier.size(16.dp),
-                                    tint = colors.onSurfaceVariantSummary,
-                                )
-                            }
-                            Box(
-                                modifier = Modifier.size(34.dp).clip(CircleShape)
-                                    .clickable { deleteTarget = conversation.id },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.action_delete),
-                                    modifier = Modifier.size(16.dp),
-                                    tint = colors.error,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     deleteTarget?.let { id ->
         WindowDialog(

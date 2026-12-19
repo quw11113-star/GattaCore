@@ -158,35 +158,44 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     val eggHome = appStateHost.state.homeState
+                    val eggState by eggController.state.collectAsState()
+                    val isEggCli = eggState.mode == io.gatta.core.easteregg.state.InfectionMode.Cli
+                    val appVersionName = remember {
+                        this@MainActivity.packageManager
+                            .getPackageInfo(this@MainActivity.packageName, 0).versionName.orEmpty()
+                    }
                     var eggDraft by remember { mutableStateOf("") }
-                    val eggMessages = remember(eggHome.messages) {
-                        eggHome.messages.mapNotNull { message ->
-                            when (message) {
-                                is io.gatta.core.ui.model.UserMessageUi -> {
-                                    if (message.hidden) {
-                                        null
-                                    } else {
-                                        io.gatta.core.easteregg.cli.CliChatEntry(
-                                            id = message.id,
-                                            timestampText = "",
-                                            isUser = true,
-                                            content = message.content,
-                                        )
+                    val eggMessages = remember(isEggCli, eggHome.messages) {
+                        if (!isEggCli) {
+                            emptyList()
+                        } else {
+                            eggHome.messages.mapNotNull { message ->
+                                when (message) {
+                                    is io.gatta.core.ui.model.UserMessageUi -> {
+                                        if (message.hidden) {
+                                            null
+                                        } else {
+                                            io.gatta.core.easteregg.cli.CliChatEntry(
+                                                id = message.id,
+                                                timestampText = "",
+                                                isUser = true,
+                                                content = message.content,
+                                            )
+                                        }
                                     }
+                                    is io.gatta.core.ui.model.AgentMessageUi -> io.gatta.core.easteregg.cli.CliChatEntry(
+                                        id = message.id,
+                                        timestampText = "",
+                                        isUser = false,
+                                        content = message.content,
+                                    )
+                                    else -> null
                                 }
-                                is io.gatta.core.ui.model.AgentMessageUi -> io.gatta.core.easteregg.cli.CliChatEntry(
-                                    id = message.id,
-                                    timestampText = "",
-                                    isUser = false,
-                                    content = message.content,
-                                )
-                                else -> null
                             }
                         }
                     }
                     val eggBridge = io.gatta.core.easteregg.cli.CliHostBridge(
-                        versionName = this@MainActivity.packageManager
-                            .getPackageInfo(this@MainActivity.packageName, 0).versionName.orEmpty(),
+                        versionName = appVersionName,
                         messages = eggMessages,
                         inputText = eggDraft,
                         isAgentRunning = eggHome.isStreaming,

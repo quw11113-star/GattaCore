@@ -71,6 +71,8 @@ internal class AgentImageGenerationTool @JvmOverloads constructor(
             for ((index, reference) in references.withIndex()) {
                 val prepared = try {
                     loadReference(reference)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
                 } catch (failure: Throwable) {
                     return@withContext fail(
                         "IMAGE_REFERENCE_FAILED",
@@ -92,19 +94,20 @@ internal class AgentImageGenerationTool @JvmOverloads constructor(
         val generated = mutableListOf<String>()
         val failures = mutableListOf<String>()
         for (i in 1..count) {
-            runCatching {
-                if (uploads.isEmpty()) {
+            try {
+                val result = if (uploads.isEmpty()) {
                     GenerationResult(requestOne(target, prompt, size), "text")
                 } else {
                     requestWithReferences(target, prompt, size, uploads)
                 }
+                mode = result.mode
+                val saved = runCatching { saveToGallery(result.bytes, prompt) }.getOrNull()
+                if (saved != null) generated.add(saved) else failures.add("第 $i 张写入相册失败")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                failures.add("第 $i 张：${failure.message ?: failure.javaClass.simpleName}")
             }
-                .onSuccess { result ->
-                    mode = result.mode
-                    val saved = runCatching { saveToGallery(result.bytes, prompt) }.getOrNull()
-                    if (saved != null) generated.add(saved) else failures.add("第 $i 张写入相册失败")
-                }
-                .onFailure { failures.add("第 $i 张：${it.message ?: it.javaClass.simpleName}") }
         }
 
         if (generated.isEmpty()) {
@@ -258,6 +261,8 @@ internal class AgentImageGenerationTool @JvmOverloads constructor(
             if (ids.isEmpty()) return null to "模型列表为空"
             ids to ""
         }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
     } catch (failure: Throwable) {
         null to (failure.message ?: failure.javaClass.simpleName)
     }
@@ -272,40 +277,8 @@ internal class AgentImageGenerationTool @JvmOverloads constructor(
     /** 拉一次 /v1/models，挑出名字像图像模型的。失败就返回空，由上层继续试下一个。 */
     private fun discoverImageModel(provider: ProviderSetting): List<String> {
         if (provider.baseUrl.isBlank() || provider.apiKey.isBlank()) return emptyList()
-        return try {
-            val url = endpointBase(provider.baseUrl) + "/models"
-            val request = Request.Builder()
-                .url(url)
-                .header("Accept", "application/json")
-                .header("Authorization", "Bearer ${provider.apiKey.trim()}")
-                .get()
-                .build()
-            probeClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    emptyList()
-                } else {
-                    val body = response.body?.string().orEmpty()
-                    val data = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull()
-                    if (data == null) {
-                        emptyList()
-                    } else {
-                        val found = mutableListOf<String>()
-                        for (i in 0 until data.length()) {
-                            val item = data.optJSONObject(i) ?: continue
-                            val id = item.optString("id").trim()
-                            if (id.isNotEmpty() &&
-                                IMAGE_MODEL_MARKERS.any { marker -> marker in id.lowercase() }
-                            ) {
-                                found.add(id)
-                            }
-                        }
-                        found.toList()
-                    }
-                }
-            }
-        } catch (_: Throwable) {
-            emptyList()
-        }
+        val ids = fetchModels(endpointBase(provider.baseUrl), provider.apiKey.trim()).first ?: return emptyList()
+        return ids.filter { id -> IMAGE_MODEL_MARKERS.any { marker -> marker in id.lowercase() } }
     }
 
     // ---------------------------------------------------------------- 请求
@@ -323,26 +296,7 @@ internal class AgentImageGenerationTool @JvmOverloads constructor(
             .header("Authorization", "Bearer ${target.apiKey}")
             .post(body.toRequestBody(JSON_MEDIA))
             .build()
-        return client.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                val message = runCatching {
-                    JSONObject(text).optJSONObject("error")?.optString("message")
-                }.getOrNull().takeUnless { it.isNullOrBlank() }
-                error("HTTP ${response.code}${message?.let { " · $it" }.orEmpty()}")
-            }
-            val data = JSONObject(text).optJSONArray("data")
-                ?: error("服务商没有返回 data 字段")
-            val first = data.optJSONObject(0) ?: error("data 为空")
-            val b64 = first.optString("b64_json").trim()
-            if (b64.isNotEmpty()) {
-                android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-            } else {
-                val url = first.optString("url").trim()
-                if (url.isEmpty()) error("返回里既没有 b64_json 也没有 url")
-                download(url)
-            }
-        }
+        return readImageBytes(request)
     }
 
     private fun download(url: String): ByteArray {
@@ -582,11 +536,16 @@ internal class AgentImageGenerationTool @JvmOverloads constructor(
         val resolver = context.contentResolver
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             ?: error("无法在相册中创建条目")
-        resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("无法写入相册")
-        values.clear()
-        values.put(MediaStore.Images.Media.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
-        return uri.toString()
+        try {
+            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("无法写入相册")
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return uri.toString()
+        } catch (failure: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw failure
+        }
     }
 
     private fun slug(prompt: String): String =

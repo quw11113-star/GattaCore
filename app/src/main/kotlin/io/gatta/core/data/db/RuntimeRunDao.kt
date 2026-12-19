@@ -79,6 +79,9 @@ internal interface RuntimeRunDao : ChunkedTextDao {
         ))
     }
 
+    @Query("SELECT run_id FROM runtime_results")
+    suspend fun runtimeResultIds(): List<String>
+
     @Query("DELETE FROM runtime_results WHERE run_id = :runId")
     suspend fun deleteRuntimeResult(runId: String)
 
@@ -93,8 +96,7 @@ internal interface RuntimeRunDao : ChunkedTextDao {
     @Transaction
     suspend fun replaceRuntimeResults(results: List<RuntimeResultEntity>) {
         val retainedRunIds = results.mapTo(mutableSetOf()) { it.runId }
-        val removedRunIds = runtimeResults()
-            .map { it.runId }
+        val removedRunIds = runtimeResultIds()
             .filterNot { it in retainedRunIds }
         deleteRuntimeResults()
         if (results.isNotEmpty()) {

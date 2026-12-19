@@ -48,10 +48,10 @@ internal class XiaoAiStreamRenderer(
 
             is AgentEvent.AssistantBlockDelta -> {
                 if (event.kind == AgentEvent.AssistantBlockKind.TEXT) {
-                    val text = synchronized(streamedText) {
-                        streamedText.append(event.delta).toString()
+                    synchronized(streamedText) {
+                        streamedText.append(event.delta)
                     }
-                    render(text)
+                    scheduleStreamFlush()
                 }
             }
 
@@ -98,6 +98,14 @@ internal class XiaoAiStreamRenderer(
         }
     }
 
+    private fun scheduleStreamFlush() {
+        if (cancelled.get()) return
+        pendingText.set(USE_STREAM_BUFFER)
+        if (flushPosted.compareAndSet(false, true)) {
+            mainHandler.postDelayed(::flush, STREAM_FLUSH_DELAY_MILLIS)
+        }
+    }
+
     private fun render(text: String, immediate: Boolean = false) {
         if (cancelled.get() || text.isBlank()) return
         pendingText.set(text)
@@ -116,7 +124,12 @@ internal class XiaoAiStreamRenderer(
     private fun flush() {
         flushPosted.set(false)
         if (cancelled.get()) return
-        val text = pendingText.getAndSet(null) ?: return
+        val rawPending = pendingText.getAndSet(null) ?: return
+        val text = if (rawPending === USE_STREAM_BUFFER) {
+            synchronized(streamedText) { streamedText.toString() }.ifBlank { return }
+        } else {
+            rawPending
+        }
         val targetCard = card.get() ?: createCard(text)
         if (targetCard == null) {
             pendingText.compareAndSet(null, text)
@@ -219,5 +232,6 @@ internal class XiaoAiStreamRenderer(
         const val STREAM_FLUSH_DELAY_MILLIS = 80L
         const val CARD_RETRY_DELAY_MILLIS = 250L
         const val MAX_CARD_RETRIES = 6
+        const val USE_STREAM_BUFFER = "\u0000__STREAM__"
     }
 }

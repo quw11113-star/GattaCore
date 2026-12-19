@@ -126,17 +126,19 @@ internal object AppUpdateChecker {
         return false
     }
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy {
+        io.gatta.core.agent.model.AgentHttpClient.client.newBuilder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .build()
+    }
 
-    private val noRedirectClient = OkHttpClient.Builder()
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .build()
+    private val noRedirectClient by lazy {
+        client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
 
     private const val WEB_LATEST_RELEASE_URL = "https://github.com/quw11113-star/GattaCore/releases/latest"
     private const val LATEST_RELEASE_URL = "https://api.github.com/repos/quw11113-star/GattaCore/releases/latest"

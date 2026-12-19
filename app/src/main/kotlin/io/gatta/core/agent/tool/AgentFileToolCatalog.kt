@@ -56,10 +56,9 @@ internal object AgentFileToolCatalog {
 
     private fun path(): JSONObject = text("绝对路径或相对于 cwd 的路径；仅接受文件系统路径，不接受 content URI。使用已导入文件的路径时操作的是该副本。", 4096)
     private fun revision(): JSONObject = text("上一次文件或目录结果中的 revision；不同环境和身份的版本不能混用。", 256)
-    private fun text(description: String, max: Int): JSONObject = JSONObject().put("type", "string").put("description", description).put("maxLength", max)
+    private fun text(description: String, max: Int): JSONObject = AgentToolSchema.str(description, max)
     private fun integer(description: String, minimum: Int, maximum: Int? = null): JSONObject =
-        JSONObject().put("type", "integer").put("description", description).put("minimum", minimum)
-            .also { if (maximum != null) it.put("maximum", maximum) }
+        AgentToolSchema.int(description, minimum, maximum)
 
     private fun tool(name: String, description: String, properties: JSONObject, required: List<String>): JSONObject {
         val schema = JSONObject().put("type", "object").put("properties", properties)

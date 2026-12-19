@@ -222,29 +222,3 @@ internal object EigenFluxRepository {
         }
     }
 }
-
-/**
- * 只为 `/agents/me` 这种「不走 client 内部签名流程」的读接口留一个极薄出口。
- * 不用它做别的事——业务请求一律走 [EigenFluxClient]。
- */
-internal object EigenFluxHttp {
-
-    fun get(path: String, token: String): EigenFluxClient.Result<String> {
-        val request = okhttp3.Request.Builder()
-            .url("https://www.eigenflux.ai/api/v2$path")
-            .header("Authorization", "Bearer $token")
-            .header("Accept", "application/json")
-            .let(EigenFluxClient::applyClientIdentityHeaders)
-            .get()
-            .build()
-        return try {
-            AgentHttpClient.client.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                if (response.isSuccessful) EigenFluxClient.Result.Ok(text)
-                else EigenFluxClient.Result.Failure("EF_HTTP_${response.code}", text.take(300))
-            }
-        } catch (e: java.io.IOException) {
-            EigenFluxClient.Result.Failure("EF_NETWORK", e.message ?: "网络请求失败")
-        }
-    }
-}

@@ -450,7 +450,7 @@ internal class TerminalScreenBuffer(
 
     /** 擦除按背景色继承（bce）：擦出的空白保留当前 SGR 背景。 */
     private fun eraseCell(): Cell =
-        if (style.bg != null) Cell(" ", SgrStyle(bg = style.bg)) else Cell()
+        if (style.bg != null) Cell(" ", SgrStyle(bg = style.bg)) else EMPTY_CELL
 
     /** 返回序列之后的下标；序列在本块内没有结束时返回 [INCOMPLETE]。 */
     private fun consumeEscape(text: String, start: Int): Int {
@@ -569,13 +569,16 @@ internal class TerminalScreenBuffer(
     private fun dispatchCsi(params: String, intermediates: String, final: Char) {
         val prefix = params.firstOrNull()?.takeIf { it in '<'..'?' }
         val body = if (prefix != null) params.substring(1) else params
+        if (intermediates.isEmpty() && prefix == null && final == 'm') {
+            style = AnsiSgr.apply(body, style)
+            return
+        }
         val args = body.split(';').map { it.substringBefore(':').toIntOrNull() ?: 0 }
         when {
             intermediates.isNotEmpty() -> dispatchIntermediateCsi(prefix, args, intermediates, final)
             prefix == '?' -> dispatchPrivateCsi(args, final)
             prefix == '>' -> if (final == 'c') responses.append(SECONDARY_DEVICE_ATTRIBUTES)
             prefix != null -> Unit
-            final == 'm' -> style = AnsiSgr.apply(body, style)
             else -> dispatchStandardCsi(args, final)
         }
     }
@@ -856,6 +859,7 @@ internal class TerminalScreenBuffer(
         const val MAX_PENDING_INPUT = 256
         const val MAX_CONTROL_STRING = 64
         val EMPTY_BYTES = ByteArray(0)
+        val EMPTY_CELL = Cell()
 
         /** VT220 + ANSI 颜色；不声明 sixel 等未实现能力。 */
         const val PRIMARY_DEVICE_ATTRIBUTES = "\u001B[?62;22c"

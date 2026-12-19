@@ -637,9 +637,9 @@ class AgentTraceFormatterTest {
                 forbidden = listOf("Get-ChildItem", "Recurse"),
             ),
             PcCase(
-                argumentsJson = """{"action":"ls","args":{"path":"E:\\eta\\src\\ETAk\\GattaCore_new\\GattaCore"}}""",
+                argumentsJson = """{"action":"ls","args":{"path":"E:\\workspace\\projects\\GattaCore_new\\GattaCore"}}""",
                 expected = "电脑 · 列目录 · 路径 · GattaCore_new/GattaCore",
-                forbidden = listOf("E:\\eta", "src"),
+                forbidden = listOf("E:\\workspace", "projects"),
             ),
             PcCase(
                 argumentsJson = """{"action":"read_text","args":{"path":"E:\\gatta\\agent\\config.json"}}""",

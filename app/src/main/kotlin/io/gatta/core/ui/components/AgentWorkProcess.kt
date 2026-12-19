@@ -1,49 +1,30 @@
 package io.gatta.core.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,233 +32,23 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.gatta.core.R
-import io.gatta.core.agent.overlay.toolDisplayName
-import io.gatta.core.ui.markdown.StreamingMarkdownState
-import io.gatta.core.ui.model.AgentChatMessageUi
-import io.gatta.core.ui.model.ThinkingMessageUi
-import io.gatta.core.ui.model.ToolActivityMessageUi
 import io.gatta.core.ui.model.ToolActivityStatusUi
-import io.gatta.core.ui.model.ToolSummaryMessageUi
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-
-/**
- * 把连续的思考与工具调用收束为一条可展开的工作过程：折叠时只是一行摘要，展开后是
- * 左侧带连线的时间线。工作过程与正文同样不加卡片外壳，让最终回答保持视觉主角。
- */
-@Composable
-internal fun AgentWorkProcess(
-    id: String,
-    messages: List<AgentChatMessageUi>,
-    assistantOverlay: Boolean = false,
-    onOpenBrowser: () -> Unit,
-    currentBrowserMessageId: String?,
-    retainedStreamingStates: Map<String, StreamingMarkdownState>,
-    modifier: Modifier = Modifier,
-    active: Boolean = false,
-) {
-    val running = messages.any { message ->
-        (message is ThinkingMessageUi && message.isStreaming) ||
-            (message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running)
-    }
-    val steps = remember(messages) { messages.toWorkSteps() }
-    // null 表示自动模式；用户点过之后只认手动选择。
-    var manualExpanded by rememberSaveable(id) { mutableStateOf<Boolean?>(null) }
-
-    // 以“是否仍是本轮末尾的工作过程”判定收起，而不是 running：思考结束到工具开始之间
-    // running 会短暂为 false，按它收起会造成反复开合。展开态在组合期同步推导，与正文
-    // 条目插入落在同一帧，不经 LaunchedEffect 晚一帧收起。语音浮层空间有限，自动模式不展开。
-    val bodyVisible = manualExpanded ?: (active && !assistantOverlay)
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = if (assistantOverlay) 12.dp else 16.dp, vertical = 2.dp),
-    ) {
-        AgentWorkHeader(
-            messages = messages,
-            working = active || running,
-            expanded = bodyVisible,
-            onClick = { manualExpanded = !bodyVisible },
-        )
-        AnimatedVisibility(
-            visible = bodyVisible,
-            enter = InstrumentMotion.expandVertical(),
-            exit = InstrumentMotion.collapseVertical(),
-        ) {
-            Column(modifier = Modifier.padding(bottom = 10.dp, top = 2.dp)) {
-                steps.forEachIndexed { index, step ->
-                    key(step.key) {
-                        AgentWorkStepNode(
-                            step = step,
-                            isLast = index == steps.lastIndex,
-                            onOpenBrowser = onOpenBrowser,
-                            currentBrowserMessageId = currentBrowserMessageId,
-                            retainedStreamingStates = retainedStreamingStates,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AgentWorkHeader(
-    messages: List<AgentChatMessageUi>,
-    working: Boolean,
-    expanded: Boolean,
-    onClick: () -> Unit,
-) {
-    val runningTool = messages.lastOrNull { message ->
-        message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running
-    } as? ToolActivityMessageUi
-    val summary = remember(messages) { messages.workSummary() }
-    val text = when {
-        runningTool != null -> pluralStringResource(
-            R.plurals.work_processing_step,
-            summary.toolCount,
-            summary.toolCount,
-        ) + " · " + runningTool.argumentsSummary.ifBlank { toolDisplayName(runningTool.toolName) }
-        working -> stringResource(R.string.work_analyzing)
-        else -> workSummaryText(summary)
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = WorkRowHeight)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(modifier = Modifier.width(WorkGutterWidth), contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = when {
-                    runningTool != null -> iconForTool(runningTool.toolName)
-                    working -> Icons.Rounded.Lightbulb
-                    else -> Icons.Rounded.Checklist
-                },
-                contentDescription = null,
-                modifier = Modifier.size(15.dp),
-                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-        }
-        Spacer(modifier = Modifier.width(WorkGutterGap))
-        ShimmerText(
-            text = text,
-            active = working,
-            style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        ExpandChevron(
-            expanded = expanded,
-            contentDescription = stringResource(
-                if (expanded) R.string.work_collapse else R.string.work_expand,
-            ),
-            modifier = Modifier.padding(start = 4.dp, end = 8.dp),
-        )
-    }
-}
-
-@Composable
-private fun workSummaryText(summary: AgentWorkSummary): String {
-    val parts = buildList {
-        if (summary.thinkingCount > 0) {
-            add(pluralStringResource(R.plurals.work_summary_thinking, summary.thinkingCount, summary.thinkingCount))
-        }
-        if (summary.toolCount > 0) {
-            add(pluralStringResource(R.plurals.work_summary_tools, summary.toolCount, summary.toolCount))
-        }
-        if (summary.failedCount > 0) {
-            add(pluralStringResource(R.plurals.work_summary_failed, summary.failedCount, summary.failedCount))
-        }
-    }
-    return parts.joinToString(" · ").ifEmpty { stringResource(R.string.work_completed) }
-}
-
-@Composable
-private fun AgentWorkStepNode(
-    step: AgentWorkStep,
-    isLast: Boolean,
-    onOpenBrowser: () -> Unit,
-    currentBrowserMessageId: String?,
-    retainedStreamingStates: Map<String, StreamingMarkdownState>,
-) {
-    when (step) {
-        is AgentWorkStep.ToolGroup -> WorkTimelineNode(
-            icon = iconForTool(step.toolName),
-            tone = when {
-                step.running -> WorkNodeTone.Running
-                step.failedCount > 0 -> WorkNodeTone.Failed
-                else -> WorkNodeTone.Done
-            },
-            isLast = isLast,
-        ) {
-            ToolGroupRow(group = step, onOpenBrowser = onOpenBrowser)
-        }
-
-        is AgentWorkStep.Single -> when (val message = step.message) {
-            is ToolActivityMessageUi -> WorkTimelineNode(
-                icon = iconForTool(message.toolName),
-                tone = message.status.nodeTone(),
-                isLast = isLast,
-            ) {
-                ToolActivityRow(
-                    message = message,
-                    onOpenBrowser = onOpenBrowser,
-                    showBrowserShortcut = message.id == currentBrowserMessageId,
-                )
-            }
-
-            is ThinkingMessageUi -> WorkTimelineNode(
-                icon = Icons.Rounded.Lightbulb,
-                tone = if (message.isStreaming) WorkNodeTone.Running else WorkNodeTone.Done,
-                isLast = isLast,
-            ) {
-                ThinkingRow(
-                    message = message,
-                    retainedStreamingState = retainedStreamingStates[message.id],
-                    compact = true,
-                )
-            }
-
-            is ToolSummaryMessageUi -> WorkTimelineNode(
-                icon = Icons.Rounded.Build,
-                tone = WorkNodeTone.Done,
-                isLast = isLast,
-            ) {
-                ChatMessageItem(
-                    message = message,
-                    onSuggestionClick = {},
-                    onRunTraceClick = {},
-                    onOpenBrowser = onOpenBrowser,
-                    showBrowserShortcut = false,
-                    compact = true,
-                )
-            }
-
-            else -> Unit
-        }
-    }
-}
 
 internal enum class WorkNodeTone { Running, Done, Failed }
 
@@ -497,6 +268,6 @@ internal fun ExpandChevron(
 
 /** 时间线标题行与节点徽章共用的几何尺寸，保证图标中心与首行文字中线对齐。 */
 internal val WorkRowHeight: Dp = 32.dp
-internal val WorkGutterWidth: Dp = 22.dp
-internal val WorkGutterGap: Dp = 8.dp
+private val WorkGutterWidth: Dp = 22.dp
+private val WorkGutterGap: Dp = 8.dp
 private val WorkNodeSize: Dp = 20.dp

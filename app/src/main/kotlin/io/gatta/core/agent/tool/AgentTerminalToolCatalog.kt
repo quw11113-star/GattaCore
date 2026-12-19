@@ -97,10 +97,8 @@ internal object AgentTerminalToolCatalog {
         .put("required", JSONArray(required.toList()))
         .put("additionalProperties", false)
 
-    private fun action(vararg values: String): JSONObject = text("要执行的动作。")
-        .put("enum", JSONArray(values.toList()))
-
-    private fun text(description: String) = JSONObject().put("type", "string").put("description", description)
-    private fun bool(description: String) = JSONObject().put("type", "boolean").put("description", description)
-    private fun integer(description: String) = JSONObject().put("type", "integer").put("description", description)
+    private fun action(vararg values: String): JSONObject = AgentToolSchema.enumStr("要执行的动作。", *values)
+    private fun text(description: String) = AgentToolSchema.str(description)
+    private fun bool(description: String) = AgentToolSchema.bool(description)
+    private fun integer(description: String) = AgentToolSchema.int(description)
 }

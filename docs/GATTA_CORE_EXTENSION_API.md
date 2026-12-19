@@ -23,7 +23,7 @@
 能力由核心注册为稳定 id、版本、来源、权限声明及 JSON Schema。扩展只能通过核心能力边界访问，不能直接调用系统服务。事件形如：
 
 ```json
-{"name":"extension.loaded","timestampMs":1700000000000,"source":"claude-core","jsonPayload":"{\"trusted\":false}"}
+{"name":"extension.loaded","timestampMs":1700000000000,"source":"gatta-core","jsonPayload":"{\"trusted\":false}"}
 ```
 
 订阅者异常会被隔离；事件不是权限授予。权限请求必须经过 `PermissionBroker`，并可审计、撤销；候选扩展不能越权。

@@ -164,6 +164,7 @@ internal object DotMatrixStore {
     val customAnimations = mutableStateMapOf<String, CustomDotMatrixAnimation>()
 
     private var initialized = false
+    private val PERSIST_LOCK = Any()
 
     fun updateLiveState(state: DotMatrixState, caption: String = "") {
         if (liveState != state) liveState = state
@@ -275,9 +276,16 @@ internal object DotMatrixStore {
         }.toString()
 
         Thread {
-            runCatching {
-                val file = File(appCtx.filesDir, FILE_NAME)
-                file.writeText(snapshot, Charsets.UTF_8)
+            synchronized(PERSIST_LOCK) {
+                runCatching {
+                    val file = File(appCtx.filesDir, FILE_NAME)
+                    val tmp = File(appCtx.filesDir, "$FILE_NAME.tmp")
+                    tmp.writeText(snapshot, Charsets.UTF_8)
+                    if (!tmp.renameTo(file)) {
+                        file.writeText(snapshot, Charsets.UTF_8)
+                        tmp.delete()
+                    }
+                }
             }
         }.start()
     }
@@ -449,6 +457,7 @@ internal fun HighResDotMatrixCanvas(
 
     LaunchedEffect(state, customAnimation, idleUseDoge) {
         frameIndex = 0
+        if (frameCount <= 1) return@LaunchedEffect
         while (true) {
             val delayMs = if (customAnimation != null && customAnimation.frames.isNotEmpty()) {
                 customAnimation.frames[frameIndex % customAnimation.frames.size].delayMs
@@ -456,9 +465,7 @@ internal fun HighResDotMatrixCanvas(
                 BuiltinMemeMatrixLibrary.intervalFor(state)
             }
             delay(delayMs.coerceIn(45L, 2000L))
-            if (frameCount > 1) {
-                frameIndex = (frameIndex + 1) % frameCount
-            }
+            frameIndex = (frameIndex + 1) % frameCount
         }
     }
 
@@ -1165,6 +1172,7 @@ private object PureGifDecoder {
                     val w = readU16()
                     val h = readU16()
                     val imgPacked = readU8()
+                    if (w <= 0 || h <= 0 || w.toLong() * h.toLong() > 16_777_216L) return null
                     val hasLct = (imgPacked and 0x80) != 0
                     val interlaced = (imgPacked and 0x40) != 0
                     val ct = if (hasLct) readColorTable(1 shl ((imgPacked and 0x07) + 1)) else gct

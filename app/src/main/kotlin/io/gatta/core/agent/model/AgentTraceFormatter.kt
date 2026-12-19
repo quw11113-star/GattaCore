@@ -597,7 +597,7 @@ internal class AgentTraceFormatter {
         val label = if (toolName == "web_search") "网页搜索" else "网页读取"
         if (json == null) return "完成"
         if (!json.optBoolean("ok", true)) {
-            val code = json.optString("code").takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{0,79}")) }
+            val code = json.optString("code").takeIf { it.matches(WEB_ERROR_CODE_REGEX) }
             return listOfNotNull("${label}失败", code?.let { "code=$it" }).joinToString(" · ")
         }
         if (toolName == "web_search") {
@@ -851,7 +851,7 @@ internal class AgentTraceFormatter {
         }
 
     private fun sanitizeSummaryValue(value: String, maxChars: Int = 80): String =
-        value.replace(Regex("\\s+"), " ")
+        value.replace(WHITESPACE_REGEX, " ")
             .trim()
             .replace(',', '，')
             .replace('=', '＝')
@@ -1087,5 +1087,7 @@ internal class AgentTraceFormatter {
             "set_device_state" to "修改设备状态",
             "app_state_control" to "管理应用状态",
         )
+        private val WEB_ERROR_CODE_REGEX = Regex("[A-Z][A-Z0-9_]{0,79}")
+        private val WHITESPACE_REGEX = Regex("\\s+")
     }
 }

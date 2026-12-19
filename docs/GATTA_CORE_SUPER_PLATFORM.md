@@ -4,27 +4,27 @@ GattaCore 是 GattaCore 的唯一受信任根（trusted root）：`GattaCoreRunt
 
 ## 当前 APK 骨架
 
-APK 主进程在 `ClaudeApp.onCreate` 以 `applicationScope + Dispatchers.IO` 异步启动 runtime，避免阻塞启动。`BOOT_COMPLETED` receiver 仅为 `exported=false` 的用户空间入口，转发包内事件；它不接入 system_server，也不声称是内核或系统进程事件。
+APK 主进程在 `GattaApp.onCreate` 以 `applicationScope + Dispatchers.IO` 异步启动 runtime，避免阻塞启动。`BOOT_COMPLETED` receiver 仅为 `exported=false` 的用户空间入口，转发包内事件；它不接入 system_server，也不声称是内核或系统进程事件。
 
-默认扩展目录为 `files/claude-core/extensions`。可选共享发现目录为 `/storage/emulated/0/AI-Bus/claude-core/extensions`，共享扩展永远标记 `untrusted`，其 manifest 的权限声明不会自动生效。只读 `manifest.json` 与 `skill.md`，不执行脚本、不动态加载 dex；限制扩展数、manifest/skill 大小、贡献数量及 runtime=`declarative`。
+默认扩展目录为 `files/gatta-core/extensions`。可选共享发现目录为 `/storage/emulated/0/AI-Bus/gatta-core/extensions`，共享扩展永远标记 `untrusted`，其 manifest 的权限声明不会自动生效。只读 `manifest.json` 与 `skill.md`，不执行脚本、不动态加载 dex；限制扩展数、manifest/skill 大小、贡献数量及 runtime=`declarative`。
 
 ## GKI 适配落地方案（后续安装，不在本阶段执行）
 
 Magisk 模块建议目录：
 
 ```text
-/data/adb/modules/claude-core/
+/data/adb/modules/gatta-core/
   module.prop
   service.sh
-  system/bin/claude-core-daemon
-  etc/claude-core/allowlist.json
-/data/adb/claude-core/
-  claude-core-daemon
+  system/bin/gatta-core-daemon
+  etc/gatta-core/allowlist.json
+/data/adb/gatta-core/
+  gatta-core-daemon
   policy/
   logs/
 ```
 
-`service.sh` 应在 boot_completed 后启动 `/data/adb/claude-core/claude-core-daemon`，而不是修改 kernel、system_server、SystemUI 或使用 zygisk hook。daemon 与 APK 控制面通过 Unix domain socket（优先）或 localhost 上的受认证 JSON-RPC 通信；请求带版本、nonce、签名/包身份与 capability token。默认分离普通 app 与 root 身份；root helper 只暴露短时 capability token 和严格 allowlist，拒绝任意命令、任意路径和任意脚本。
+`service.sh` 应在 boot_completed 后启动 `/data/adb/gatta-core/gatta-core-daemon`，而不是修改 kernel、system_server、SystemUI 或使用 zygisk hook。daemon 与 APK 控制面通过 Unix domain socket（优先）或 localhost 上的受认证 JSON-RPC 通信；请求带版本、nonce、签名/包身份与 capability token。默认分离普通 app 与 root 身份；root helper 只暴露短时 capability token 和严格 allowlist，拒绝任意命令、任意路径和任意脚本。
 
 System UI/system_server 适配只使用稳定公开接口：受保护 Binder、显式广播、MediaSession、NotificationListener、Accessibility、ContentObserver 等。Samsung/One UI 适配器必须版本化、可禁用、可回滚，禁止直接注入系统进程。
 

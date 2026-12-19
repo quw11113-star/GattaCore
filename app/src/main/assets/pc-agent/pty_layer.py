@@ -267,8 +267,10 @@ class _ConPtySession:
             sa = _SECURITY_ATTRIBUTES(ctypes.sizeof(_SECURITY_ATTRIBUTES), None, False)
             if not _kernel32.CreatePipe(ctypes.byref(h_in_read), ctypes.byref(h_in_write), ctypes.byref(sa), 0):
                 raise OSError(f"CreatePipe(in) failed: {ctypes.get_last_error()}")
+            self._h_in_write = h_in_write.value
             if not _kernel32.CreatePipe(ctypes.byref(h_out_read), ctypes.byref(h_out_write), ctypes.byref(sa), 0):
                 raise OSError(f"CreatePipe(out) failed: {ctypes.get_last_error()}")
+            self._h_out_read = h_out_read.value
 
             hpc = wintypes.HANDLE()
             hr = _kernel32.CreatePseudoConsole(
@@ -281,8 +283,6 @@ class _ConPtySession:
             if hr != 0:
                 raise OSError(f"CreatePseudoConsole failed: HRESULT 0x{hr & 0xFFFFFFFF:08X}")
             self._hpc = hpc.value
-            self._h_in_write = h_in_write.value
-            self._h_out_read = h_out_read.value
 
             # Attribute list setup
             attr_size = ctypes.c_size_t(0)
@@ -379,6 +379,12 @@ class _ConPtySession:
                         self._base_offset += drop
                     self._cond.notify_all()
         finally:
+            h_out_to_close = None
+            with self._write_lock:
+                if self._closed and self._h_out_read:
+                    h_out_to_close = self._h_out_read
+                    self._h_out_read = None
+            _safe_close_handle(h_out_to_close)
             with self._cond:
                 self.reader_eof = True
                 self._cond.notify_all()
@@ -410,8 +416,10 @@ class _ConPtySession:
             self._hpc = None
             h_in = self._h_in_write
             self._h_in_write = None
-            h_out = self._h_out_read
-            self._h_out_read = None
+            reader_alive = self._reader_thread is not None and self._reader_thread.is_alive()
+            h_out = None if reader_alive else self._h_out_read
+            if not reader_alive:
+                self._h_out_read = None
             h_proc = self._h_process
             self._h_process = None
         if hpc:

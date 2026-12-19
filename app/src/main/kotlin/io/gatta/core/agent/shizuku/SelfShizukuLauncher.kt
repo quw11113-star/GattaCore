@@ -1,6 +1,7 @@
 package io.gatta.core.agent.shizuku
 
 import android.content.Context
+import io.gatta.core.agent.terminal.shellQuote
 import io.gatta.core.agent.device.RootAccess
 import java.io.File
 import java.security.SecureRandom
@@ -104,5 +105,4 @@ internal object SelfShizukuLauncher {
         return false
     }
 
-    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 }

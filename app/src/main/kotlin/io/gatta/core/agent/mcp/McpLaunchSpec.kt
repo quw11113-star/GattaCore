@@ -38,7 +38,9 @@ internal data class McpStdioLaunchSpec(
                 append("cd ").append(quoteForShell(workDir)).append(" && ")
             }
             environment.forEach { (key, value) ->
-                append("export ").append(key).append('=').append(quoteForShell(value)).append(" && ")
+                if (isValidEnvironmentKey(key)) {
+                    append("export ").append(key).append('=').append(quoteForShell(value)).append(" && ")
+                }
             }
             append("exec")
             argv.forEach { part ->
@@ -138,8 +140,8 @@ internal fun parseMcpEnvironment(raw: String): Map<String, String> {
 
 internal fun isValidEnvironmentKey(key: String): Boolean =
     key.isNotEmpty() &&
-        key.first().let { it == '_' || it.isLetter() } &&
-        key.all { it == '_' || it.isLetterOrDigit() }
+        key.first().let { it == '_' || it in 'A'..'Z' || it in 'a'..'z' } &&
+        key.all { it == '_' || it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
 
 /**
  * 安全字符直接原样输出，其它一律单引号包裹并转义内部单引号。

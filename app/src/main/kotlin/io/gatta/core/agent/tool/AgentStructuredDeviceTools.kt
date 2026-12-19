@@ -1,6 +1,7 @@
 package io.gatta.core.agent.tool
 
 import android.app.ActivityManager
+import io.gatta.core.agent.terminal.shellQuote
 import android.app.Notification
 import android.content.Context
 import android.content.Intent
@@ -535,7 +536,7 @@ internal class AgentStructuredDeviceTools(
             result.stdout
                 .lineSequence()
                 .mapNotNull { line ->
-                    val parts = line.trim().split(Regex("\\s+"), limit = 3)
+                    val parts = line.trim().split(WHITESPACE_REGEX, limit = 3)
                     if (parts.size != 3) return@mapNotNull null
                     val pid = parts[0].toIntOrNull() ?: return@mapNotNull null
                     val rssKb = parts[1].toLongOrNull() ?: return@mapNotNull null
@@ -796,7 +797,9 @@ internal class AgentStructuredDeviceTools(
     }
 
     private fun notificationExtra(source: String, key: String): String? =
-        Regex("""(?m)^\s*${Regex.escape(key)}=[^(]+\((.*)\)\s*$""")
+        NOTIFICATION_EXTRA_REGEXES.getOrPut(key) {
+            Regex("""(?m)^\s*${Regex.escape(key)}=[^(]+\((.*)\)\s*$""")
+        }
             .find(source)
             ?.groupValues
             ?.get(1)
@@ -820,8 +823,6 @@ internal class AgentStructuredDeviceTools(
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&amp;", "&")
-
-    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     private fun ok(tool: String): JSONObject = JSONObject().put("ok", true).put("tool", tool)
 
@@ -877,5 +878,7 @@ internal class AgentStructuredDeviceTools(
             )
         val WIFI_STATUS_SSID = Regex("""\bSSID:\s*([^,\r\n]+)""")
         val WIFI_STATUS_RSSI = Regex("""\bRSSI:\s*(-?\d+)""")
+        val WHITESPACE_REGEX = Regex("\\s+")
+        val NOTIFICATION_EXTRA_REGEXES = java.util.concurrent.ConcurrentHashMap<String, Regex>()
     }
 }

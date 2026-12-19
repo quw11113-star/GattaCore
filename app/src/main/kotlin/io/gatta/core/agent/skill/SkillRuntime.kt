@@ -149,7 +149,7 @@ private class BuiltinSkillAssetStore(
         listBuiltins().firstOrNull { it.id == skillId }
 
     fun seedMissingBuiltins(registryStore: SkillRegistryStore) {
-        val registry = registryStore.read()
+        val registry = registryStore.readStrict()
         var changed = false
         listBuiltins().forEach { builtin ->
             val entry = registry[builtin.id]

@@ -897,8 +897,12 @@ internal object BreenoHooks {
     private fun markAgentRequestStarted(key: String): Boolean {
         val now = System.currentTimeMillis()
         pruneTimedMap(startedAgentRequests, now, AGENT_REQUEST_DEDUP_WINDOW_MS)
-        val previous = startedAgentRequests.putIfAbsent(key, now)
-        return previous == null || now - previous > AGENT_REQUEST_DEDUP_WINDOW_MS
+        val previous = startedAgentRequests[key]
+        if (previous != null && now - previous <= AGENT_REQUEST_DEDUP_WINDOW_MS) {
+            return false
+        }
+        startedAgentRequests[key] = now
+        return true
     }
 
     private fun agentRequestKey(request: TextRequest, prompt: String): String {
@@ -1300,9 +1304,10 @@ internal object BreenoHooks {
     ) {
         private val handler = Handler(Looper.getMainLooper())
         private val uniqueId = System.currentTimeMillis().toString()
+        private val lock = Any()
         private val pendingReasoning = StringBuilder()
         private val flushRunnable = Runnable {
-            flushScheduled = false
+            synchronized(lock) { flushScheduled = false }
             flushPending(isFinal = false)
         }
 
@@ -1314,54 +1319,65 @@ internal object BreenoHooks {
         private var reasoningState: String? = null
 
         fun onEvent(event: AgentEvent) {
-            if (finished || disabled) return
-            when (event) {
-                is AgentEvent.AssistantBlockDelta ->
-                    if (event.kind == AgentEvent.AssistantBlockKind.THINKING) {
-                        if (event.delta.isBlank()) return
-                        reasoningState = breenoReasoningState()
-                        pendingReasoning.append(event.delta)
-                        scheduleFlush(force = pendingReasoning.length >= BREENO_STREAM_FLUSH_CHARS)
+            val flushNow = synchronized(lock) {
+                if (finished || disabled) return
+                when (event) {
+                    is AgentEvent.AssistantBlockDelta ->
+                        if (event.kind == AgentEvent.AssistantBlockKind.THINKING) {
+                            if (event.delta.isBlank()) return
+                            reasoningState = breenoReasoningState()
+                            pendingReasoning.append(event.delta)
+                            scheduleFlushLocked(force = pendingReasoning.length >= BREENO_STREAM_FLUSH_CHARS)
+                        } else {
+                            false
+                        }
+
+                    is AgentEvent.ToolStarted -> {
+                        if (!created && pendingReasoning.isEmpty()) return
+                        reasoningState = injected(
+                            AgentAppContext.resolve(),
+                            R.string.injected_using_tool,
+                            "Using %1\$s",
+                            event.name.toBreenoToolLabel(),
+                        )
+                        scheduleFlushLocked(force = true)
                     }
 
-                is AgentEvent.ToolStarted -> {
-                    if (!created && pendingReasoning.isEmpty()) return
-                    reasoningState = injected(
-                        AgentAppContext.resolve(),
-                        R.string.injected_using_tool,
-                        "Using %1\$s",
-                        event.name.toBreenoToolLabel(),
-                    )
-                    scheduleFlush(force = true)
-                }
+                    is AgentEvent.ToolFinished -> {
+                        if (!created && pendingReasoning.isEmpty()) return
+                        reasoningState = breenoReasoningState()
+                        scheduleFlushLocked(force = true)
+                    }
 
-                is AgentEvent.ToolFinished -> {
-                    if (!created && pendingReasoning.isEmpty()) return
-                    reasoningState = breenoReasoningState()
-                    scheduleFlush(force = true)
+                    else -> false
                 }
-
-                else -> Unit
             }
+            if (flushNow) flushPending(isFinal = false)
         }
 
         fun finish(
             response: AgentModelClient.ModelResponse.Text,
             fallbackRequest: TextRequest
         ): Boolean {
-            if (disabled) return false
-            finished = true
-            handler.removeCallbacks(flushRunnable)
-            flushScheduled = false
+            val missingReasoning: String
+            val finalState: String?
+            synchronized(lock) {
+                if (disabled) return false
+                finished = true
+                handler.removeCallbacks(flushRunnable)
+                flushScheduled = false
+            }
             if (!flushPending(isFinal = false)) return false
+            synchronized(lock) {
+                missingReasoning = response.reasoningContent.drop(streamedReasoningChars)
+                finalState = if (response.reasoningContent.isNotBlank()) {
+                    breenoReasoningState()
+                } else {
+                    reasoningState
+                }
+            }
 
             val finalRequest = fallbackRequest.copy(text = request.text)
-            val missingReasoning = response.reasoningContent.drop(streamedReasoningChars)
-            val finalState = if (response.reasoningContent.isNotBlank()) {
-                breenoReasoningState()
-            } else {
-                reasoningState
-            }
             return sendFrame(
                 request = finalRequest,
                 content = response.content,
@@ -1372,31 +1388,43 @@ internal object BreenoHooks {
         }
 
         fun cancel() {
-            finished = true
+            synchronized(lock) {
+                finished = true
+                flushScheduled = false
+            }
             handler.removeCallbacks(flushRunnable)
         }
 
-        private fun scheduleFlush(force: Boolean) {
+        private fun scheduleFlushLocked(force: Boolean): Boolean {
             if (force) {
                 handler.removeCallbacks(flushRunnable)
                 flushScheduled = false
-                flushPending(isFinal = false)
-                return
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    return true
+                }
+                handler.post(flushRunnable)
+                return false
             }
-            if (flushScheduled) return
+            if (flushScheduled) return false
             flushScheduled = true
             handler.postDelayed(flushRunnable, BREENO_STREAM_FLUSH_DELAY_MS)
+            return false
         }
 
         private fun flushPending(isFinal: Boolean): Boolean {
-            val reasoningDelta = pendingReasoning.toString()
-            if (reasoningDelta.isBlank() && !isFinal) return true
-            pendingReasoning.clear()
+            val reasoningDelta: String
+            val stateSnapshot: String?
+            synchronized(lock) {
+                reasoningDelta = pendingReasoning.toString()
+                if (reasoningDelta.isBlank() && !isFinal) return true
+                pendingReasoning.clear()
+                stateSnapshot = reasoningState
+            }
             return sendFrame(
                 request = request,
                 content = "",
                 reasoningContent = reasoningDelta,
-                reasoningState = reasoningState,
+                reasoningState = stateSnapshot,
                 isFinal = isFinal
             )
         }
@@ -1417,7 +1445,7 @@ internal object BreenoHooks {
             val frameRequest = request.copy(roomId = roomId)
             return runCatching {
                 val wasCreated = created
-                rememberInjectedAnswer(frameRequest, content)
+                if (content.isNotBlank()) rememberInjectedAnswer(frameRequest, content)
                 injectStreamTextCard(
                     classLoader = classLoader,
                     request = frameRequest,
@@ -1425,11 +1453,11 @@ internal object BreenoHooks {
                     reasoningContent = reasoningContent,
                     reasoningState = reasoningState,
                     isFinal = isFinal,
-                    type = if (created) 0 else 2,
+                    type = if (wasCreated) 0 else 2,
                     uniqueId = uniqueId
                 )
                 created = true
-                streamedReasoningChars += reasoningContent.length
+                synchronized(lock) { streamedReasoningChars += reasoningContent.length }
                 if (!wasCreated || isFinal) {
                     logger.debug {
                         "Breeno stream frame injected: type=${if (wasCreated) 0 else 2}, " +

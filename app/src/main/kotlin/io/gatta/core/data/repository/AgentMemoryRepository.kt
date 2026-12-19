@@ -13,7 +13,11 @@ import io.gatta.core.agent.memory.MemoryRecallRequest
 import io.gatta.core.agent.memory.MemoryRecallResult
 import io.gatta.core.data.datastore.SettingsDataStore
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.Flow
 
@@ -166,20 +170,32 @@ internal class AgentMemoryStore(
                 message = "无法创建记忆目录",
             )
         }
-        val output = try {
-            atomicFile.startWrite()
-        } catch (throwable: IOException) {
-            throw AgentMemoryException(
-                code = "MEMORY_WRITE_FAILED",
-                message = "无法开始写入记忆文件",
-                cause = throwable,
-            )
-        }
+        val target = atomicFile.baseFile
+        val tmp = File(memoryDir, "$FILE_NAME.tmp")
         try {
-            output.write(bytes)
-            atomicFile.finishWrite(output)
+            FileOutputStream(tmp).use { output ->
+                output.write(bytes)
+                output.flush()
+                output.fd.sync()
+            }
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+            File(memoryDir, "$FILE_NAME.bak").delete()
+            File(memoryDir, "$FILE_NAME.new").delete()
         } catch (throwable: Throwable) {
-            atomicFile.failWrite(output)
+            tmp.delete()
             throw AgentMemoryException(
                 code = "MEMORY_WRITE_FAILED",
                 message = "无法保存记忆文件",
@@ -348,10 +364,14 @@ internal class AgentMemoryStore(
 internal object AgentMemoryRepository {
     @Volatile
     private lateinit var store: AgentMemoryStore
+    @Volatile
+    private var storeRootDir: File? = null
 
     fun init(context: Context) {
-        if (!::store.isInitialized) {
-            store = AgentMemoryStore(context.applicationContext.filesDir)
+        val rootDir = context.applicationContext.filesDir.canonicalFile
+        if (!::store.isInitialized || storeRootDir != rootDir) {
+            store = AgentMemoryStore(rootDir)
+            storeRootDir = rootDir
         }
     }
 

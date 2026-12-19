@@ -31,15 +31,21 @@ internal object AgentEventJsonCodec {
             }
         }
 
+    private val LONG_KEYS = setOf("duration_ms", "elapsed_ms")
+
     private fun jsonToBundle(json: JSONObject): Bundle =
         Bundle().also { bundle ->
             json.keys().forEach { key ->
                 when (val value = json.opt(key)) {
                     is String -> bundle.putString(key, value)
                     is Boolean -> bundle.putBoolean(key, value)
-                    is Int -> bundle.putInt(key, value)
-                    is Long -> bundle.putLong(key, value)
-                    is Double -> bundle.putDouble(key, value)
+                    is Number -> when {
+                        key in LONG_KEYS -> bundle.putLong(key, value.toLong())
+                        value is Int -> bundle.putInt(key, value)
+                        value is Long -> bundle.putLong(key, value)
+                        value is Double -> bundle.putDouble(key, value)
+                        else -> bundle.putDouble(key, value.toDouble())
+                    }
                     is JSONArray -> bundle.putStringArrayList(
                         key,
                         ArrayList((0 until value.length()).map { index -> value.optString(index) }),

@@ -44,8 +44,34 @@ internal class AgentRuntimeSession(
     }
     private var state = State.RUNNING
     private val replayEvents = mutableListOf<AgentEvent>()
+    private var pendingReplayDelta: PendingReplayDelta? = null
     private val searchSuggestionsBudget = SearchSuggestionsBudget()
     private val subscribers = mutableListOf<Subscriber>()
+
+    private class PendingReplayDelta(
+        val round: Int,
+        val kind: AgentEvent.AssistantBlockKind,
+        val index: Int,
+        var deltaChars: Int,
+        val delta: StringBuilder,
+    ) {
+        fun matches(event: AgentEvent.AssistantBlockDelta): Boolean =
+            round == event.round && kind == event.kind && index == event.index
+
+        fun toEvent(): AgentEvent.AssistantBlockDelta = AgentEvent.AssistantBlockDelta(
+            round = round,
+            kind = kind,
+            index = index,
+            deltaChars = deltaChars,
+            delta = delta.toString(),
+        )
+    }
+
+    private fun flushPendingReplayDelta() {
+        val pending = pendingReplayDelta ?: return
+        replayEvents += pending.toEvent()
+        pendingReplayDelta = null
+    }
 
     private data class Subscriber(
         val eventSink: (AgentEvent) -> Unit,
@@ -87,6 +113,7 @@ internal class AgentRuntimeSession(
         onReplayComplete: () -> Unit = {},
     ): Boolean = lock.withLock {
         if (state == State.TERMINAL) return false
+        flushPendingReplayDelta()
         replayEvents.forEach(eventSink)
         onReplayComplete()
         subscribers += Subscriber(eventSink, resultSink)
@@ -121,6 +148,7 @@ internal class AgentRuntimeSession(
     private fun recordForReplay(event: AgentEvent) {
         val projected = event.replayProjection() ?: return
         if (projected is AgentEvent.SubagentProgress) {
+            flushPendingReplayDelta()
             val existingIndex = replayEvents.indexOfLast {
                 it is AgentEvent.SubagentProgress &&
                     it.round == projected.round &&
@@ -134,22 +162,23 @@ internal class AgentRuntimeSession(
             return
         }
         if (projected !is AgentEvent.AssistantBlockDelta) {
+            flushPendingReplayDelta()
             replayEvents += projected
             return
         }
-        val previous = replayEvents.lastOrNull() as? AgentEvent.AssistantBlockDelta
-        if (
-            previous != null &&
-            previous.round == projected.round &&
-            previous.kind == projected.kind &&
-            previous.index == projected.index
-        ) {
-            replayEvents[replayEvents.lastIndex] = previous.copy(
-                deltaChars = previous.deltaChars + projected.deltaChars,
-                delta = previous.delta + projected.delta,
-            )
+        val pending = pendingReplayDelta
+        if (pending != null && pending.matches(projected)) {
+            pending.deltaChars += projected.deltaChars
+            pending.delta.append(projected.delta)
         } else {
-            replayEvents += projected
+            flushPendingReplayDelta()
+            pendingReplayDelta = PendingReplayDelta(
+                round = projected.round,
+                kind = projected.kind,
+                index = projected.index,
+                deltaChars = projected.deltaChars,
+                delta = StringBuilder(projected.delta),
+            )
         }
     }
 
@@ -177,6 +206,7 @@ internal class AgentRuntimeSession(
             subscribers.forEach { it.resultSink(result) }
             subscribers.clear()
             replayEvents.clear()
+            pendingReplayDelta = null
             searchSuggestionsBudget.clear()
         }
         commitFailure?.let { throw it }
@@ -203,6 +233,7 @@ internal class AgentRuntimeSession(
             subscribers.forEach { it.resultSink(result) }
             subscribers.clear()
             replayEvents.clear()
+            pendingReplayDelta = null
             searchSuggestionsBudget.clear()
         }
         return true

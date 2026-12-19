@@ -108,8 +108,9 @@ android {
         // 2026121902：PC Agent v1.06（M1-M4 大代码库工具/隔离审计/ConPTY/强类型工具 + 多帧 Traceback 修复 + 原地覆盖升级向导）、
         //             M5 自动接力与祖先回查、AppUpdateChecker 网页重定向防限流、API 分段切换圆角与模型页滚动修复。
         // 2026121903：恢复 Miuix Scaffold / MiuixPopupHost（修复服务商删除/重置、添加/编辑/删除模型、同步导入弹窗全失效）+ PC Agent Windows 独占端口绑定防影子监听。
-    versionCode = 2026121903
-    versionName = "3.11.229"
+        // 2026121904：修复新对话（conversationId==null）选择「目标闭环」发送时静默回退普通对话的 Bug，新增 StartGoal 动作先建会话再启动长期目标。
+    versionCode = 2026121904
+    versionName = "3.11.230"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。

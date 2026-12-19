@@ -10,12 +10,12 @@ v2 是带 `manifest.json` 的 ZIP。导出先写入应用 cache 临时目录，�
 
 ## 实际支持的 section
 
-- `claude.legacy-data`：保留旧 GattaCore JSON 解析器。用户直接选择旧 JSON 时，会先调用旧校验器显示会话/消息/角色摘要，再经独立旧入口导入，不参与多 Section 联合提交。v2 内嵌的 legacy 数据在导出时清除 API Key、自定义 Header/Body 和 OAuth 凭据；恢复前先把设备当前 GattaCore 数据导出到私有 cache 快照，后续 Section 提交失败时使用旧导入器恢复该快照。
-- `claude-core.extensions`：GattaCore extensions 文件树，排除 cache/temp。
-- `claude-core.user-model`：profile/evidence 文件树，标记为个人敏感数据但不含密钥；不导出整段对话。文件树恢复带快照。
-- `claude-core.permissions`：只处理明确的 PermissionBroker grant 键和 audit 键；未知 SharedPreferences 键永不导出。恢复前保存允许键的快照，可 rollback。
+- `gatta.legacy-data`：保留旧 GattaCore JSON 解析器。用户直接选择旧 JSON 时，会先调用旧校验器显示会话/消息/角色摘要，再经独立旧入口导入，不参与多 Section 联合提交。v2 内嵌的 legacy 数据在导出时清除 API Key、自定义 Header/Body 和 OAuth 凭据；恢复前先把设备当前 GattaCore 数据导出到私有 cache 快照，后续 Section 提交失败时使用旧导入器恢复该快照。
+- `gatta-core.extensions`：GattaCore extensions 文件树，排除 cache/temp。
+- `gatta-core.user-model`：profile/evidence 文件树，标记为个人敏感数据但不含密钥；不导出整段对话。文件树恢复带快照。
+- `gatta-core.permissions`：只处理明确的 PermissionBroker grant 键和 audit 键；未知 SharedPreferences 键永不导出。恢复前保存允许键的快照，可 rollback。
 - `skills.user`：只导出用户 skill 子目录和结构化文本文件，明确排除 `self-improving-agent`、`skill-creator`、`skill-installer`、cache、scripts、evals、日志及执行产物。恢复只替换用户 skill 子目录，不删除 builtin。
-- `claude.gifts`：只导出 `proactive_enabled`、`quiet_hours_enabled`、`target_conversation_id`、`roll_history`，按 key snapshot 恢复并可 rollback。
+- `gatta.gifts`：只导出 `proactive_enabled`、`quiet_hours_enabled`、`target_conversation_id`、`roll_history`，按 key snapshot 恢复并可 rollback。
 - `appearance.background`：使用真实的 `filesDir/background` 目录，作为独立文件 section。背景设置键仍由现有 legacy GattaCore 设置负责，避免重复写 SettingsDataStore；背景文件恢复带快照。
 
 ## 仅 omission / 不假装覆盖
@@ -53,7 +53,7 @@ API key、Authorization、Root token、验证码/OTP、剪贴板、日志、缓�
 备份页已更新为 GattaCore Backup v2：
 
 - 首页明确显示实际包含范围与永不包含的敏感数据，不再声称备份文件包含 API Key；
-- 默认导出文件名改为 `Claude-Core-backup-YYYYMMDD-HHmm.zip`；
+- 默认导出文件名改为 `GattaCore-backup-YYYYMMDD-HHmm.zip`；
 - 选择导入文件后先运行完整预检，再显示 legacy/v2 类型与 restore、skip、relogin、conflict、incompatible 数量；
 - 确认框逐项显示对话与角色、扩展、用户模型、权限、用户 Skills、GattaCore Gifts、背景图片、MCP 和 Provider 的处理状态；
 - 出现冲突或不兼容时禁用确认按钮；恢复完成后明确提醒对已省略凭据的服务重新登录；

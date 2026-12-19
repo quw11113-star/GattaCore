@@ -126,6 +126,7 @@ internal class MainRunToolDispatcher(
             argumentsJson = call.argumentsJson,
             runController = runController,
             criticalOnly = relaxedSafetyRun,
+            interactiveUiAvailable = isInteractiveAppUi,
         )
         if (blockedBySafetyGate != null) return blockedBySafetyGate
 

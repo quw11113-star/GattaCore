@@ -135,7 +135,7 @@ internal class ShellProcessSupervisor(
             metadata.ownershipFile.delete()
             return null
         }
-        val ownership = resolveProcessOwnership(metadata)
+        val ownership = if (channel == ShellChannel.SHIZUKU) null else resolveProcessOwnership(metadata)
         val stillAccepted = synchronized(activeProcesses) {
             processMetadata[process] === metadata && !isClosing
         }
@@ -454,7 +454,7 @@ internal class ShellProcessSupervisor(
     }
 
     private fun parseProcessOwnership(content: String): ProcessOwnership? {
-        val parts = content.split(Regex("\\s+"))
+        val parts = content.split(OWNERSHIP_SPLIT_REGEX)
         val pid = parts.getOrNull(0)?.toLongOrNull()?.takeIf { value -> value > 1 } ?: return null
         val isolatedGroup = when (parts.getOrNull(1)) {
             "group" -> true
@@ -542,6 +542,7 @@ internal data class ShellProcessOwnership(val pid: Long, val token: String, val 
 
 /** 写入托管进程环境块的归属标记；巡检与停止前用它防止 PID 复用误杀。 */
 internal const val GATTA_PROCESS_OWNER_ENV = "GATTA_PROCESS_OWNER"
+private val OWNERSHIP_SPLIT_REGEX = Regex("\\s+")
 
 internal fun shellQuote(value: String): String =
     "'" + value.replace("'", "'\\''") + "'"

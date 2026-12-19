@@ -43,20 +43,24 @@ internal class TaskMemoryQueueRepository(
         dao.plan(planId)?.let { plan -> plan.toRecord(dao.steps(planId).map { it.toRecord() }) }
     }
 
-    suspend fun createPlan(
+    private fun buildValidatedPlan(
         conversationKey: String,
         title: String,
         goal: String,
         steps: List<TaskStepDraft>,
-        contextSummary: String = "",
-    ): TaskPlanRecord = withContext(Dispatchers.IO) {
-        require(conversationKey.isNotBlank()) { "conversationKey must not be blank" }
+        contextSummary: String,
+        status: TaskPlanStatus,
+        nextAction: String,
+        trimStepIds: Boolean,
+    ): Pair<TaskPlanEntity, List<TaskStepEntity>> {
+        val key = conversationKey.trim()
+        require(key.isNotBlank()) { "conversationKey must not be blank" }
         require(title.isNotBlank() && title.length <= MAX_TITLE_CHARS) { "Invalid plan title" }
         require(goal.isNotBlank() && goal.length <= MAX_GOAL_CHARS) { "Invalid plan goal" }
         require(steps.isNotEmpty() && steps.size <= MAX_STEPS) { "A plan needs 1..$MAX_STEPS steps" }
         val now = clock()
         val planId = idFactory()
-        val stepIds = steps.map { draft -> draft.id.ifBlank { idFactory() } }
+        val stepIds = steps.map { draft -> (if (trimStepIds) draft.id.trim() else draft.id).ifBlank { idFactory() } }
         require(stepIds.distinct().size == stepIds.size) { "Step IDs must be unique" }
         val knownIds = stepIds.toSet()
         steps.forEachIndexed { index, draft ->
@@ -73,23 +77,48 @@ internal class TaskMemoryQueueRepository(
         validateAcyclic(stepIds, steps.map { it.dependsOnStepIds })
         val plan = TaskPlanEntity(
             id = planId,
-            conversationKey = conversationKey.trim(),
+            conversationKey = key,
             title = title.trim(),
             goal = goal.trim(),
-            status = TaskPlanStatus.DRAFT.storedValue,
+            status = status.storedValue,
             contextSummary = contextSummary.take(MAX_CONTEXT_CHARS),
-            nextAction = "等待计划启动",
+            nextAction = nextAction,
             createdAt = now,
             updatedAt = now,
         )
         val rows = steps.mapIndexed { index, draft ->
             TaskStepEntity(
-                id = stepIds[index], planId = planId, position = index,
-                title = draft.title.trim(), completionCriteria = draft.completionCriteria.trim(),
+                id = stepIds[index],
+                planId = planId,
+                position = index,
+                title = draft.title.trim(),
+                completionCriteria = draft.completionCriteria.trim(),
                 status = TaskStepStatus.PENDING.storedValue,
-                dependsOnJson = draft.dependsOnStepIds.toJson(), createdAt = now, updatedAt = now,
+                dependsOnJson = draft.dependsOnStepIds.toJson(),
+                createdAt = now,
+                updatedAt = now,
             )
         }
+        return plan to rows
+    }
+
+    suspend fun createPlan(
+        conversationKey: String,
+        title: String,
+        goal: String,
+        steps: List<TaskStepDraft>,
+        contextSummary: String = "",
+    ): TaskPlanRecord = withContext(Dispatchers.IO) {
+        val (plan, rows) = buildValidatedPlan(
+            conversationKey = conversationKey,
+            title = title,
+            goal = goal,
+            steps = steps,
+            contextSummary = contextSummary,
+            status = TaskPlanStatus.DRAFT,
+            nextAction = "等待计划启动",
+            trimStepIds = false,
+        )
         database.withTransaction {
             dao.insertPlan(plan)
             dao.insertSteps(rows)
@@ -255,60 +284,24 @@ internal class TaskMemoryQueueRepository(
         steps: List<TaskStepDraft>,
         contextSummary: String = "",
     ): TaskPlanRecord = withContext(Dispatchers.IO) {
-        val key = conversationKey.trim()
-        require(key.isNotBlank()) { "conversationKey must not be blank" }
-        require(title.isNotBlank() && title.length <= MAX_TITLE_CHARS) { "Invalid plan title" }
-        require(goal.isNotBlank() && goal.length <= MAX_GOAL_CHARS) { "Invalid plan goal" }
-        require(steps.isNotEmpty() && steps.size <= MAX_STEPS) { "A plan needs 1..$MAX_STEPS steps" }
-        val now = clock()
-        val planId = idFactory()
-        val stepIds = steps.map { draft -> draft.id.trim().ifBlank { idFactory() } }
-        require(stepIds.distinct().size == stepIds.size) { "Step IDs must be unique" }
-        val knownIds = stepIds.toSet()
-        steps.forEachIndexed { index, draft ->
-            require(draft.title.isNotBlank() && draft.title.length <= MAX_TITLE_CHARS) { "Invalid step title" }
-            require(draft.completionCriteria.isNotBlank()) { "Completion criteria must not be blank" }
-            require(draft.completionCriteria.length <= MAX_CRITERIA_CHARS) { "Completion criteria too long" }
-            require(draft.dependsOnStepIds.all { it in knownIds && it != stepIds[index] }) {
-                "Step dependencies must reference another step in the same plan"
-            }
-            require(draft.dependsOnStepIds.distinct().size == draft.dependsOnStepIds.size) {
-                "Duplicate step dependency"
-            }
-        }
-        validateAcyclic(stepIds, steps.map { it.dependsOnStepIds })
-        val plan = TaskPlanEntity(
-            id = planId,
-            conversationKey = key,
-            title = title.trim(),
-            goal = goal.trim(),
-            status = TaskPlanStatus.ACTIVE.storedValue,
-            contextSummary = contextSummary.take(MAX_CONTEXT_CHARS),
+        val (plan, rows) = buildValidatedPlan(
+            conversationKey = conversationKey,
+            title = title,
+            goal = goal,
+            steps = steps,
+            contextSummary = contextSummary,
+            status = TaskPlanStatus.ACTIVE,
             nextAction = "推进首批就绪步骤",
-            createdAt = now,
-            updatedAt = now,
+            trimStepIds = true,
         )
-        val rows = steps.mapIndexed { index, draft ->
-            TaskStepEntity(
-                id = stepIds[index],
-                planId = planId,
-                position = index,
-                title = draft.title.trim(),
-                completionCriteria = draft.completionCriteria.trim(),
-                status = TaskStepStatus.PENDING.storedValue,
-                dependsOnJson = draft.dependsOnStepIds.toJson(),
-                createdAt = now,
-                updatedAt = now,
-            )
-        }
         database.withTransaction {
-            dao.activePlansForConversation(key).forEach { stale ->
+            dao.activePlansForConversation(plan.conversationKey).forEach { stale ->
                 dao.updatePlan(
                     stale.copy(
                         status = TaskPlanStatus.CANCELLED.storedValue,
                         currentStepId = null,
                         nextAction = "已被新计划替换",
-                        updatedAt = now,
+                        updatedAt = plan.createdAt,
                     ),
                 )
             }

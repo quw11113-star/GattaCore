@@ -11,6 +11,8 @@ sealed interface AgentHomeAction {
     data object CompactContext : AgentHomeAction
     data class ReasoningEffortChanged(val effort: ReasoningEffort) : AgentHomeAction
     data class ModelSelected(val modelId: String) : AgentHomeAction
+    /** 启动目标闭环：新对话尚未落盘 ID 时也会先分配会话 ID 再启动长期目标。 */
+    data class StartGoal(val goalText: String) : AgentHomeAction
     /** 目标推进：内容喂给模型，但不在对话里留下用户气泡。 */
     data class AdvanceGoal(val prompt: String) : AgentHomeAction
     data class SubmitMessage(val text: String) : AgentHomeAction

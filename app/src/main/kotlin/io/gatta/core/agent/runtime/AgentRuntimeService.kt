@@ -133,7 +133,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
 
         override fun cancelRestore() = mainHandler.removeCallbacks(restoreCapsule)
     }
-    private val hideToken = Any()
 
     override fun onCreate() {
         super.onCreate()
@@ -978,13 +977,15 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             AgentOverlayGlow(state = state.value, corners = screenCornerRadii())
         }
         val glowLp = glowLayoutParams()
-        runCatching { wm.addView(glow, glowLp) }.onFailure { throwable ->
+        val glowAdded = runCatching { wm.addView(glow, glowLp) }.onFailure { throwable ->
             AndroidAgentLogger.warnThrottled("runtime_glow_add_view_failed") {
                 "Agent runtime glow addView failed: type=${throwable.safeLogType()}"
             }
+        }.isSuccess
+        if (glowAdded) {
+            glowView = glow
+            glowParams = glowLp
         }
-        glowView = glow
-        glowParams = glowLp
 
         // ── 状态胶囊窗口：状态栏下方居中，收起时一句状态，点击展开控制 ─────
         val capsule = createOverlayComposeView {
@@ -1007,6 +1008,11 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         runCatching { wm.addView(capsule, capsuleLp) }.onFailure { throwable ->
             AndroidAgentLogger.warnThrottled("runtime_capsule_add_view_failed") {
                 "Agent runtime capsule addView failed: type=${throwable.safeLogType()}"
+            }
+            if (glowAdded) {
+                runCatching { wm.removeView(glow) }
+                glowView = null
+                glowParams = null
             }
             return
         }
@@ -1336,7 +1342,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 windowManager = overlayContext().getSystemService(Context.WINDOW_SERVICE) as? WindowManager
             }
             windowManager?.let(::showResultCard) ?: dismissAndStop()
-            mainHandler.removeCallbacksAndMessages(hideToken)
         } else {
             dismissAndStop()
         }
@@ -1363,7 +1368,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     }
 
     private fun removeOverlayWindows() {
-        mainHandler.removeCallbacksAndMessages(hideToken)
         mainHandler.removeCallbacks(restoreCapsule)
         capsuleYielded.value = false
         capsuleView?.keepScreenOn = false
@@ -1429,8 +1433,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         }
 
         private const val ACTION_KEEP_ALIVE = "io.gatta.core.agent.runtime.KEEP_ALIVE"
-        private const val HIDE_DELAY_MS = 2_500L
-        private const val RESULT_REVIEW_DELAY_MS = 120_000L
         private const val RESULT_CARD_HEIGHT_RATIO = 0.5f
         private const val RESULT_OPEN_REQUEST_CODE = 1108
         private const val CAPSULE_WINDOW_WIDTH_DP = 272

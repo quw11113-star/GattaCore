@@ -85,7 +85,7 @@ internal class McpStdioClient(
                 negotiatedVersion = ""
                 current.shutdown()
             }
-            if (restarts > McpStdioLimits.MAX_RESTARTS) {
+            if (restarts >= McpStdioLimits.MAX_RESTARTS) {
                 throw McpStdioRestartLimitException(restarts)
             }
             val started = McpStdioProcess(spec)

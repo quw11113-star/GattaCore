@@ -8,10 +8,10 @@ import io.gatta.core.agent.model.AgentModelExecutionException
 import io.gatta.core.agent.runtime.AgentEvent
 import io.gatta.core.agent.runtime.AgentRunCancelledException
 import io.gatta.core.agent.runtime.AgentRunController
+import io.gatta.core.agent.runtime.hasCancellationInCauseChain
 import io.gatta.core.agent.skill.SkillContext
 import io.gatta.core.agent.terminal.TerminalExecutionContext
 import io.gatta.core.agent.tool.AgentToolCapabilities
-import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,9 +26,6 @@ internal class SubagentExecutor(
     private val environmentFactory: SubagentExecutionEnvironmentFactory,
     private val nanoTime: () -> Long = System::nanoTime,
 ) {
-    private val latestSnapshots = ConcurrentHashMap<String, String>()
-
-
     fun execute(
         parentRound: Int,
         toolCall: AgentModelClient.ToolCall,
@@ -129,12 +126,13 @@ internal class SubagentExecutor(
         )
 
         var lastEmitNanos = 0L
+        var latestSnapshotJson: String? = null
         fun publishSnapshot(force: Boolean) {
             val now = nanoTime()
             if (!force && now - lastEmitNanos < PROGRESS_THROTTLE_NANOS) return
             lastEmitNanos = now
             val encoded = tracker.snapshot().encode()
-            latestSnapshots[toolCall.id] = encoded
+            latestSnapshotJson = encoded
             environment.onProgress(
                 AgentEvent.SubagentProgress(
                     round = parentRound,
@@ -158,7 +156,16 @@ internal class SubagentExecutor(
             if (call.name == SubagentAskParentTool.TOOL_NAME) {
                 SubagentAskParentTool.execute(call.argumentsJson, questionRecorder)
             } else {
-                toolLease.executor.execute(call)
+                val blocked = io.gatta.core.agent.tool.ToolAuthorizationGuard.interceptIfDangerous(
+                    conversationId = runScope.conversationKey,
+                    toolName = call.name,
+                    argumentsJson = call.argumentsJson,
+                    runController = childController,
+                    criticalOnly = runScope.detached ||
+                        io.gatta.core.agent.tool.ToolAuthorizationHub.isGoalLoopActive(runScope.conversationKey),
+                    interactiveUiAvailable = !runScope.detached,
+                )
+                blocked ?: toolLease.executor.execute(call)
             }
         }
         val childToolExecutor = ProfileRestrictedSubagentToolExecutor(
@@ -285,7 +292,7 @@ internal class SubagentExecutor(
                         },
                     )
                     .toString(),
-                command = latestSnapshots[toolCall.id],
+                command = latestSnapshotJson,
             )
         } catch (throwable: Throwable) {
             val partial = (throwable as? AgentModelExecutionException)?.let { ex ->
@@ -304,7 +311,7 @@ internal class SubagentExecutor(
 
             val cancelled = runScope.isCancelled ||
                 childController.isCancelled ||
-                throwable is AgentRunCancelledException
+                throwable.hasCancellationInCauseChain()
             val errorMessage = if (cancelled) {
                 "已停止"
             } else {
@@ -352,7 +359,7 @@ internal class SubagentExecutor(
                         }
                     }
                     .toString(),
-                command = latestSnapshots[toolCall.id],
+                command = latestSnapshotJson,
             )
         } finally {
             childRun.close()
@@ -469,12 +476,6 @@ internal class SubagentExecutor(
 
             else -> errorResult("INVALID_ARGUMENTS", "未知的 action：$action（可选：list, get, save, delete）")
         }
-    }
-
-    private fun JSONArray?.toStringList(): List<String> {
-        if (this == null) return emptyList()
-        return (0 until length())
-            .mapNotNull { optString(it)?.trim()?.takeIf(String::isNotEmpty) }
     }
 
     private fun errorResult(code: String, message: String): AgentModelClient.ToolResult =

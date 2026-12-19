@@ -1,8 +1,12 @@
 package io.gatta.core.agent.tool
 
-import io.gatta.core.agent.model.AgentToolSchema
 import io.gatta.core.agent.model.AgentScreenObservationContract
-
+import io.gatta.core.agent.model.AgentToolSchema.bool
+import io.gatta.core.agent.model.AgentToolSchema.function
+import io.gatta.core.agent.model.AgentToolSchema.int
+import io.gatta.core.agent.model.AgentToolSchema.props
+import io.gatta.core.agent.model.AgentToolSchema.str
+import io.gatta.core.agent.model.AgentToolSchema.tool
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -10,133 +14,63 @@ import org.json.JSONObject
 internal object AgentContextAppToolCatalog {
     fun appendTo(tools: JSONArray) {
         tools
+            .put(tool("get_current_context", "获取手机当前时间、时区和最近系统位置；涉及现在、今天、明天或所在位置时调用。"))
             .put(
-                AgentToolSchema.function(
-                    name = "get_current_context",
-                    description = "获取手机当前时间、时区和最近系统位置；涉及现在、今天、明天或所在位置时调用。",
-                    parameters = JSONObject()
-                        .put("type", "object")
-                        .put("properties", JSONObject())
-                )
+                tool(
+                    "search_apps",
+                    "搜索手机上已安装的 Android 应用，返回应用名和包名。打开应用前如果不确定包名，先调用这个工具。",
+                    props(
+                        "query" to str("应用名或包名片段，例如 QQ、微信、com.tencent"),
+                        "include_system" to bool("是否包含系统应用，默认 false"),
+                        "limit" to int("最多返回 1 到 20 个结果，默认 10"),
+                    ),
+                    "query",
+                ),
             )
             .put(
-                AgentToolSchema.function(
-                    name = "search_apps",
-                    description = "搜索手机上已安装的 Android 应用，返回应用名和包名。打开应用前如果不确定包名，先调用这个工具。",
-                    parameters = JSONObject()
-                        .put("type", "object")
-                        .put(
-                            "properties",
-                            JSONObject()
-                                .put(
-                                    "query",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("description", "应用名或包名片段，例如 QQ、微信、com.tencent")
-                                )
-                                .put(
-                                    "include_system",
-                                    JSONObject()
-                                        .put("type", "boolean")
-                                        .put("description", "是否包含系统应用，默认 false")
-                                )
-                                .put(
-                                    "limit",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("description", "最多返回 1 到 20 个结果，默认 10")
-                                )
-                        )
-                        .put("required", JSONArray().put("query"))
-                )
+                tool(
+                    "launch_app",
+                    "启动一个已安装 Android 应用。优先提供 package_name；只有应用名时允许模糊匹配，匹配多个会返回候选而不会启动。",
+                    props(
+                        "package_name" to str("精确 Android 包名，例如 com.tencent.mobileqq"),
+                        "app_name" to str("应用显示名，例如 QQ"),
+                    ),
+                ),
             )
             .put(
-                AgentToolSchema.function(
-                    name = "launch_app",
-                    description = "启动一个已安装 Android 应用。优先提供 package_name；只有应用名时允许模糊匹配，匹配多个会返回候选而不会启动。",
-                    parameters = JSONObject()
-                        .put("type", "object")
-                        .put(
-                            "properties",
-                            JSONObject()
-                                .put(
-                                    "package_name",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("description", "精确 Android 包名，例如 com.tencent.mobileqq")
-                                )
-                                .put(
-                                    "app_name",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("description", "应用显示名，例如 QQ")
-                                )
-                        )
-                )
+                tool(
+                    "open_uri",
+                    "把一个确定有效的 URI 显式交给 Android 外部应用处理，例如 https、tel、geo 或应用 deep link。它不用于读取网页或网页交互。不要编造 URI。",
+                    props("uri" to str("确定有效、可由系统处理的 URI")),
+                    "uri",
+                ),
             )
             .put(
-                AgentToolSchema.function(
-                    name = "open_uri",
-                    description = "把一个确定有效的 URI 显式交给 Android 外部应用处理，例如 https、tel、geo 或应用 deep link。它不用于读取网页或网页交互。不要编造 URI。",
-                    parameters = JSONObject()
-                        .put("type", "object")
-                        .put(
-                            "properties",
-                            JSONObject()
-                                .put(
-                                    "uri",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("description", "确定有效、可由系统处理的 URI")
-                                )
-                        )
-                        .put("required", JSONArray().put("uri"))
-                )
+                tool(
+                    "observe_screen",
+                    "取得手机操作权并观察当前屏幕；其他会话占用时由 Runtime 等待。默认只返回前台应用、屏幕尺寸、observation_id 与可见 UI 节点，不附截图。节点为空、目标无法唯一识别、界面以 Canvas/地图/图片/二维码等视觉内容为主，或任务依赖颜色、图像、空间布局时，显式设置 include_screenshot=true；补截图时保持 include_ui_tree=true，以同一次新观察刷新节点和 observation_id，禁止把新截图与旧节点混用。节点动作必须原样携带同一次观察的 observation_id；树被截断但节点语义仍有效时，优先把 max_nodes 提高到 120 后重试。手机操作阶段完成后调用 release_gui，让其他会话继续；释放或用户接管后必须重新观察才能操作。",
+                    props(
+                        "include_screenshot" to bool("是否附加当前屏幕原图给模型，默认 false；仅在 UI 节点不足以完成任务时显式开启")
+                            .put("default", AgentScreenObservationContract.DEFAULT_INCLUDE_SCREENSHOT),
+                        "include_ui_tree" to bool("是否返回 UI 节点列表，默认 true")
+                            .put("default", AgentScreenObservationContract.DEFAULT_INCLUDE_UI_TREE),
+                        "max_nodes" to int(
+                            "最多返回 1 到 120 个 UI 节点，默认 60",
+                            AgentScreenObservationContract.MIN_MAX_NODES,
+                            AgentScreenObservationContract.MAX_MAX_NODES,
+                        ).put("default", AgentScreenObservationContract.DEFAULT_MAX_NODES),
+                    ),
+                ),
             )
             .put(
-                AgentToolSchema.function(
-                    name = "observe_screen",
-                    description = "取得手机操作权并观察当前屏幕；其他会话占用时由 Runtime 等待。默认只返回前台应用、屏幕尺寸、observation_id 与可见 UI 节点，不附截图。节点为空、目标无法唯一识别、界面以 Canvas/地图/图片/二维码等视觉内容为主，或任务依赖颜色、图像、空间布局时，显式设置 include_screenshot=true；补截图时保持 include_ui_tree=true，以同一次新观察刷新节点和 observation_id，禁止把新截图与旧节点混用。节点动作必须原样携带同一次观察的 observation_id；树被截断但节点语义仍有效时，优先把 max_nodes 提高到 120 后重试。手机操作阶段完成后调用 release_gui，让其他会话继续；释放或用户接管后必须重新观察才能操作。",
-                    parameters = JSONObject()
-                        .put("type", "object")
-                        .put(
-                            "properties",
-                            JSONObject()
-                                .put(
-                                    "include_screenshot",
-                                    JSONObject()
-                                        .put("type", "boolean")
-                                        .put("default", AgentScreenObservationContract.DEFAULT_INCLUDE_SCREENSHOT)
-                                        .put("description", "是否附加当前屏幕原图给模型，默认 false；仅在 UI 节点不足以完成任务时显式开启")
-                                )
-                                .put(
-                                    "include_ui_tree",
-                                    JSONObject()
-                                        .put("type", "boolean")
-                                        .put("default", AgentScreenObservationContract.DEFAULT_INCLUDE_UI_TREE)
-                                        .put("description", "是否返回 UI 节点列表，默认 true")
-                                )
-                                .put(
-                                    "max_nodes",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("minimum", AgentScreenObservationContract.MIN_MAX_NODES)
-                                        .put("maximum", AgentScreenObservationContract.MAX_MAX_NODES)
-                                        .put("default", AgentScreenObservationContract.DEFAULT_MAX_NODES)
-                                        .put("description", "最多返回 1 到 120 个 UI 节点，默认 60")
-                                )
-                        )
-                )
-            )
-            .put(
-                AgentToolSchema.function(
+                function(
                     name = "release_gui",
                     description = "结束当前手机操作阶段并释放操作权，让其他会话使用手机。纯思考、网页、Shell 或文件工作不需要继续占用手机。释放后旧观察、节点与坐标全部失效；再次操作前先 observe_screen。没有持有操作权时调用也会成功。",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put("properties", JSONObject())
                         .put("additionalProperties", false),
-                )
+                ),
             )
     }
 }

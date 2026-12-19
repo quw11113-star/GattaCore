@@ -10,6 +10,14 @@ import okhttp3.Response
 
 /** 凭据仅在请求发送前解析；401 恢复止于响应头，不重放已经开始的模型流。 */
 internal object AuthorizedProviderHttp {
+    private val defaultModelNoRedirectClient: OkHttpClient by lazy {
+        AgentHttpClient.modelClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
     fun <T> execute(
         client: OkHttpClient,
         providerId: String,
@@ -22,11 +30,15 @@ internal object AuthorizedProviderHttp {
     ): T {
         val profile = ProviderConnectionProfile.forAuthMode(authMode)
         profile?.requireRequestTarget(request.url)
-        val httpClient = if (profile == null) client else client.newBuilder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
-            .build()
+        val httpClient = when {
+            profile == null -> client
+            client === AgentHttpClient.modelClient -> defaultModelNoRedirectClient
+            else -> client.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                .build()
+        }
         var rejectedToken: String? = null
         var refreshed = false
         while (true) {

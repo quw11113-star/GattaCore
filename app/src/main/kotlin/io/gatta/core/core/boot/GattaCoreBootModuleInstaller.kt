@@ -1,6 +1,7 @@
 package io.gatta.core.core.boot
 
 import android.content.Context
+import io.gatta.core.agent.terminal.shellQuote
 import io.gatta.core.agent.device.BoundedRootCommandExecutor
 import io.gatta.core.agent.device.RootAccess
 import io.gatta.core.core.AndroidAgentLogger
@@ -106,5 +107,4 @@ internal object GattaCoreBootModuleInstaller {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 }

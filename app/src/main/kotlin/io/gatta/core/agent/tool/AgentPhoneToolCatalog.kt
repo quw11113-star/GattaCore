@@ -1,5 +1,6 @@
 package io.gatta.core.agent.tool
 
+import io.gatta.core.agent.model.AgentToolSchema
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -287,12 +288,9 @@ internal object AgentPhoneToolCatalog {
         )
     }
 
-    private fun text(description: String, max: Int) =
-        JSONObject().put("type", "string").put("description", description).put("maxLength", max)
+    private fun text(description: String, max: Int) = AgentToolSchema.str(description, maxLength = max)
 
-    private fun integer(min: Int, max: Int) =
-        JSONObject().put("type", "integer").put("minimum", min).put("maximum", max)
+    private fun integer(min: Int, max: Int) = AgentToolSchema.int(min = min, max = max)
 
-    private fun enum(values: List<String>) =
-        JSONObject().put("type", "string").put("enum", JSONArray(values))
+    private fun enum(values: List<String>) = AgentToolSchema.enumStr(null, *values.toTypedArray())
 }

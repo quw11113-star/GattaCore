@@ -278,6 +278,7 @@ internal class AgentLoop(
                     if (purpose == ProviderRequestPurpose.CHAT) validateChatResponse(response.response)
                 }
             }
+            var overflowRecorded = false
             val completedRound = try {
                 try {
                     runAttempt()
@@ -287,8 +288,10 @@ internal class AgentLoop(
                         purpose.allowsTools && !hostedToolStarted && !overflowRecovered
                     if (!recoverable) throw failure
                     overflowRecovered = true
+                    overflowRecorded = true
                     context.recordOverflow()
                     if (!context.compactAfterOverflow()) throw failure
+                    overflowRecorded = false
                     accumulatedReasoning.setLength(reasoningLengthBeforeRound)
                     requestMessages = buildRequestMessages()
                     roundInputTokens = null
@@ -296,7 +299,9 @@ internal class AgentLoop(
                 }
             } catch (failure: AgentModelFailure) {
                 // 服务端拒绝的是一次真实超窗请求：把实测体积记下来，同模型下次提前压缩。
-                if (failure.code == AgentModelFailure.CONTEXT_OVERFLOW) context.recordOverflow()
+                if (failure.code == AgentModelFailure.CONTEXT_OVERFLOW && !overflowRecorded) {
+                    context.recordOverflow()
+                }
                 throw failure
             } finally {
                 // 同一回合的重试仍需原始观察；整个回合结束后才移除截图。

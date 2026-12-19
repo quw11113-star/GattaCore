@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.DisposableEffect
@@ -165,7 +166,9 @@ private fun SettingsPageContent(
     val appVersionName = appPackageInfo.versionName.orEmpty()
     val appVersionSummary = "${appPackageInfo.versionName} (${appPackageInfo.longVersionCode})"
     val openUrl: (String) -> Unit = { url ->
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
     }
     var checkingUpdate by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppLatestRelease?>(null) }
@@ -277,180 +280,159 @@ private fun SettingsPageContent(
         entries += SettingsNavEntry(id, section, title, keywords, content)
     }
 
-    addEntry(
+    fun addArrowEntry(
+        id: String,
+        section: SettingsNavSection,
+        title: String,
+        keywords: String,
+        icon: ImageVector? = null,
+        iconRes: Int? = null,
+        summary: String? = null,
+        enabled: Boolean = true,
+        holdDownState: Boolean = false,
+        displayTitle: String = title,
+        endActions: @Composable RowScope.() -> Unit = {},
+        onClick: () -> Unit,
+    ) {
+        addEntry(id, section, title, keywords) {
+            GattaArrowPreference(
+                title = displayTitle,
+                summary = summary,
+                startAction = {
+                    val tint = preferenceIconTint()
+                    if (iconRes != null) {
+                        GattaPreferenceIcon(icon = iconRes, tint = tint, enabled = enabled)
+                    } else if (icon != null) {
+                        GattaPreferenceIcon(icon = icon, tint = tint, enabled = enabled)
+                    }
+                },
+                endActions = endActions,
+                enabled = enabled,
+                holdDownState = holdDownState,
+                onClick = onClick,
+            )
+        }
+    }
+
+    fun addSwitchEntry(
+        id: String,
+        section: SettingsNavSection,
+        title: String,
+        keywords: String,
+        key: String,
+        icon: ImageVector,
+        targetPrefs: SharedPreferences? = agentPrefs,
+        summary: String? = null,
+    ) {
+        addEntry(id, section, title, keywords) {
+            SwitchPref(
+                context = context,
+                prefs = targetPrefs,
+                title = title,
+                summary = summary,
+                key = key,
+                icon = icon,
+                iconTint = preferenceIconTint(),
+            )
+        }
+    }
+
+    addArrowEntry(
         id = "model",
         section = SettingsNavSection.Pinned,
         title = stringResource(R.string.nav_models),
         keywords = "模型服务 API 接口 供应商 令牌 key provider",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_models),
-            summary = providerSummary,
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.Cloud,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.ModelProviders) },
-        )
-    }
+        icon = Icons.Rounded.Cloud,
+        summary = providerSummary,
+        onClick = { onNavigate(AppRoute.ModelProviders) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "image-generation",
         section = SettingsNavSection.Pinned,
         title = stringResource(R.string.settings_image_gen_title),
         keywords = "生图 画图 绘图 图片 image generation 绘画 文生图",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.settings_image_gen_title),
-            summary = stringResource(R.string.settings_image_gen_summary),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.Image,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.ImageGenerationSettings) },
-        )
-    }
+        icon = Icons.Rounded.Image,
+        summary = stringResource(R.string.settings_image_gen_summary),
+        onClick = { onNavigate(AppRoute.ImageGenerationSettings) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "appearance",
         section = SettingsNavSection.Pinned,
         title = stringResource(R.string.nav_appearance),
-        keywords = "主题 配色 颜色 深色 暗色 夜间 背景 theme dark wallpaper" + " " + stringResource(R.string.nav_appearance_hint),
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_appearance),
-            summary = stringResource(R.string.nav_appearance_hint),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.Palette,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.AppearanceSettings) },
-        )
-    }
+        keywords = "主题 配色 颜色 深色 暗色 夜间 背景 theme dark wallpaper " + stringResource(R.string.nav_appearance_hint),
+        icon = Icons.Rounded.Palette,
+        summary = stringResource(R.string.nav_appearance_hint),
+        onClick = { onNavigate(AppRoute.AppearanceSettings) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "voice",
         section = SettingsNavSection.Pinned,
         title = stringResource(R.string.nav_voice),
-        keywords = "声音 朗读 听写 麦克风 唤醒 TTS STT voice audio speech" + " " + stringResource(R.string.nav_voice_hint),
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_voice),
-            summary = stringResource(R.string.nav_voice_hint),
-            startAction = { GattaPreferenceIcon(icon = Icons.Rounded.Mic, tint = preferenceIconTint()) },
-            onClick = { onNavigate(AppRoute.SpeechSettings) },
-        )
-    }
+        keywords = "声音 朗读 听写 麦克风 唤醒 TTS STT voice audio speech " + stringResource(R.string.nav_voice_hint),
+        icon = Icons.Rounded.Mic,
+        summary = stringResource(R.string.nav_voice_hint),
+        onClick = { onNavigate(AppRoute.SpeechSettings) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "reading",
         section = SettingsNavSection.Appearance,
         title = stringResource(R.string.nav_reading),
-        keywords = "字体 字号 大小 行高 排版 font text size reading" + " " + stringResource(R.string.reading_font_size_summary),
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_reading),
-            summary = stringResource(R.string.reading_font_size_summary),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.AutoMirrored.Rounded.MenuBook,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.ReadingSettings) },
-        )
-    }
+        keywords = "字体 字号 大小 行高 排版 font text size reading " + stringResource(R.string.reading_font_size_summary),
+        icon = Icons.AutoMirrored.Rounded.MenuBook,
+        summary = stringResource(R.string.reading_font_size_summary),
+        onClick = { onNavigate(AppRoute.ReadingSettings) },
+    )
 
-    addEntry(
+    addSwitchEntry(
         id = "thinking",
         section = SettingsNavSection.Conversation,
         title = stringResource(R.string.ui_deep_thinking_enabled_by_default_c032d6),
         keywords = "推理 深度思考 reasoning thinking",
-    ) {
-        SwitchPref(
-            context = context,
-            prefs = agentPrefs,
-            title = stringResource(R.string.ui_deep_thinking_enabled_by_default_c032d6),
-            key = Prefs.Keys.AGENT_THINKING_ENABLED,
-            icon = Icons.Rounded.Psychology,
-            iconTint = preferenceIconTint(),
-        )
-    }
+        key = Prefs.Keys.AGENT_THINKING_ENABLED,
+        icon = Icons.Rounded.Psychology,
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "flow",
         section = SettingsNavSection.Conversation,
         title = stringResource(R.string.main_flow_title),
-        keywords = "上下文 对话 流式 回复 context chat flow" + " " + stringResource(R.string.main_flow_summary),
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.main_flow_title),
-            summary = stringResource(R.string.main_flow_summary),
-            startAction = { GattaPreferenceIcon(icon = Icons.Rounded.Layers, tint = preferenceIconTint()) },
-            onClick = { onNavigate(AppRoute.MainConversationFlowSettings) },
-        )
-    }
+        keywords = "上下文 对话 流式 回复 context chat flow " + stringResource(R.string.main_flow_summary),
+        icon = Icons.Rounded.Layers,
+        summary = stringResource(R.string.main_flow_summary),
+        onClick = { onNavigate(AppRoute.MainConversationFlowSettings) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "memory",
         section = SettingsNavSection.Conversation,
         title = stringResource(R.string.ui_memory_b55ff5),
         keywords = "跨对话 记忆 记住 memory",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.ui_memory_b55ff5),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.AutoMirrored.Rounded.MenuBook,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.Memory) },
-        )
-    }
+        icon = Icons.AutoMirrored.Rounded.MenuBook,
+        onClick = { onNavigate(AppRoute.Memory) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "knowledge",
         section = SettingsNavSection.Conversation,
         title = stringResource(R.string.settings_knowledge_title),
         keywords = "知识库 文档 手册 教程 knowledge base 帮助",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.settings_knowledge_title),
-            summary = stringResource(R.string.settings_knowledge_summary),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.AutoMirrored.Rounded.MenuBook,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.Knowledge) },
-        )
-    }
+        icon = Icons.AutoMirrored.Rounded.MenuBook,
+        summary = stringResource(R.string.settings_knowledge_summary),
+        onClick = { onNavigate(AppRoute.Knowledge) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "characters",
         section = SettingsNavSection.Conversation,
         title = stringResource(R.string.nav_characters),
         keywords = "人设 人物 卡 世界书 persona character",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_characters),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.SportsBar,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.Characters) },
-        )
-    }
+        icon = Icons.Rounded.SportsBar,
+        onClick = { onNavigate(AppRoute.Characters) },
+    )
 
     addEntry(
         id = "language",
@@ -461,326 +443,194 @@ private fun SettingsPageContent(
         LanguagePreference(iconTint = preferenceIconTint())
     }
 
-    addEntry(
+    addArrowEntry(
         id = "tools",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.settings_tools_list),
         keywords = "功能 工具列表 tools",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.settings_tools_list),
-            startAction = { GattaPreferenceIcon(Icons.Rounded.Dashboard, tint = preferenceIconTint()) },
-            onClick = { onNavigate(AppRoute.Tools) },
-        )
-    }
+        icon = Icons.Rounded.Dashboard,
+        onClick = { onNavigate(AppRoute.Tools) },
+    )
 
-    addEntry(
+    addSwitchEntry(
         id = "web-enable",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.ui_enable_web_browsing_tools_8b6b03),
         keywords = "浏览器 联网 网页 browser web enable",
-    ) {
-        SwitchPref(
-            context = context,
-            prefs = agentPrefs,
-            title = stringResource(R.string.ui_enable_web_browsing_tools_8b6b03),
-            key = Prefs.Keys.AGENT_BROWSER_TOOLS,
-            icon = Icons.Rounded.Language,
-            iconTint = preferenceIconTint(),
-        )
-    }
+        key = Prefs.Keys.AGENT_BROWSER_TOOLS,
+        icon = Icons.Rounded.Language,
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "web",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.nav_web),
         keywords = "浏览器 网页 联网 browser web open",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_web),
-            summary = stringResource(R.string.settings_web_open_summary),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.TravelExplore,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.Browser(BrowserSessionRegistry.MANUAL_SESSION_KEY)) },
-        )
-    }
+        icon = Icons.Rounded.TravelExplore,
+        summary = stringResource(R.string.settings_web_open_summary),
+        onClick = { onNavigate(AppRoute.Browser(BrowserSessionRegistry.MANUAL_SESSION_KEY)) },
+    )
 
-
-    addEntry(
+    addSwitchEntry(
         id = "tool-routing",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.settings_tool_routing_title),
         keywords = "工具 路由 平铺 tool routing flat schema 小模型",
-    ) {
-        SwitchPref(
-            context = context,
-            prefs = agentPrefs,
-            title = stringResource(R.string.settings_tool_routing_title),
-            summary = stringResource(R.string.settings_tool_routing_summary),
-            key = Prefs.Keys.AGENT_TOOL_ROUTING,
-            icon = Icons.Rounded.Hub,
-            iconTint = preferenceIconTint(),
-        )
-    }
+        key = Prefs.Keys.AGENT_TOOL_ROUTING,
+        icon = Icons.Rounded.Hub,
+        summary = stringResource(R.string.settings_tool_routing_summary),
+    )
 
-    addEntry(
+    addSwitchEntry(
         id = "pc-enable",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.pc_control_enabled),
         keywords = "电脑 PC Windows 开关 computer",
-    ) {
-        SwitchPref(
-            context = context,
-            prefs = agentPrefs,
-            title = stringResource(R.string.pc_control_enabled),
-            key = Prefs.Keys.AGENT_PC_CONTROL_TOOLS,
-            icon = Icons.Rounded.Hub,
-            iconTint = preferenceIconTint(),
-        )
-    }
+        key = Prefs.Keys.AGENT_PC_CONTROL_TOOLS,
+        icon = Icons.Rounded.Hub,
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "pc",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.nav_computer),
-        keywords = "电脑 PC Windows 连接 computer pairing" + " " + stringResource(R.string.pc_control_entry_summary),
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_computer),
-            summary = stringResource(R.string.pc_control_entry_summary),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.Hub,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.PcControlSettings) },
-        )
-    }
+        keywords = "电脑 PC Windows 连接 computer pairing " + stringResource(R.string.pc_control_entry_summary),
+        icon = Icons.Rounded.Hub,
+        summary = stringResource(R.string.pc_control_entry_summary),
+        onClick = { onNavigate(AppRoute.PcControlSettings) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "delegation",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.nav_delegate),
         keywords = "子智能体 任务 并行 Subagent parallel",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_delegate),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.Hub,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.Subagents) },
-        )
-    }
+        icon = Icons.Rounded.Hub,
+        onClick = { onNavigate(AppRoute.Subagents) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "skills",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.nav_skills),
         keywords = "技能 流程 skills workflow",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_skills),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.ImportContacts,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.Skills) },
-        )
-    }
+        icon = Icons.Rounded.ImportContacts,
+        onClick = { onNavigate(AppRoute.Skills) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "mcp",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.nav_connections),
         keywords = "MCP 服务器 server 外部工具 源 integration",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_connections),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.AccountTree,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.McpServers) },
-        )
-    }
+        icon = Icons.Rounded.AccountTree,
+        onClick = { onNavigate(AppRoute.McpServers) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "extensions",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.extensions_title),
         keywords = "插件 扩展 plugin extension",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.extensions_title),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.Layers,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.Extensions) },
-        )
-    }
+        icon = Icons.Rounded.Layers,
+        onClick = { onNavigate(AppRoute.Extensions) },
+    )
 
-    addEntry(
+    addSwitchEntry(
         id = "terminal-enable",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.ui_enable_terminal_file_tools_18bb43),
         keywords = "命令 文件 终端 terminal files",
-    ) {
-        SwitchPref(
-            context = context,
-            prefs = agentPrefs,
-            title = stringResource(R.string.ui_enable_terminal_file_tools_18bb43),
-            key = Prefs.Keys.AGENT_TERMINAL_TOOLS,
-            icon = Icons.Rounded.Terminal,
-            iconTint = preferenceIconTint(),
-        )
-    }
+        key = Prefs.Keys.AGENT_TERMINAL_TOOLS,
+        icon = Icons.Rounded.Terminal,
+    )
 
-    addEntry(
+    addSwitchEntry(
         id = "prompt-preprocess",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.ui_input_preprocess_title),
         keywords = "输入预处理 注入 preprocess inject context",
-    ) {
-        SwitchPref(
-            context = context,
-            prefs = agentPrefs,
-            title = stringResource(R.string.ui_input_preprocess_title),
-            summary = stringResource(R.string.ui_input_preprocess_summary),
-            key = Prefs.Keys.AGENT_PREPROCESS_ENABLED,
-            icon = Icons.Rounded.FilterAlt,
-            iconTint = preferenceIconTint(),
-        )
-    }
+        key = Prefs.Keys.AGENT_PREPROCESS_ENABLED,
+        icon = Icons.Rounded.FilterAlt,
+        summary = stringResource(R.string.ui_input_preprocess_summary),
+    )
 
-    addEntry(
+    addSwitchEntry(
         id = "prompt-preprocess-time",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.ui_input_preprocess_time_title),
         keywords = "时间 注入当前时间 time clock",
-    ) {
-        SwitchPref(
-            context = context,
-            prefs = agentPrefs,
-            title = stringResource(R.string.ui_input_preprocess_time_title),
-            summary = stringResource(R.string.ui_input_preprocess_time_summary),
-            key = Prefs.Keys.AGENT_PREPROCESS_CURRENT_TIME,
-            icon = Icons.Rounded.Schedule,
-            iconTint = preferenceIconTint(),
-        )
-    }
+        key = Prefs.Keys.AGENT_PREPROCESS_CURRENT_TIME,
+        icon = Icons.Rounded.Schedule,
+        summary = stringResource(R.string.ui_input_preprocess_time_summary),
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "linux",
         section = SettingsNavSection.Tools,
         title = stringResource(R.string.ui_linux_tool_environment_314d22),
         keywords = "Linux Debian 终端 环境 terminal",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.ui_linux_tool_environment_314d22),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.Inventory2,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.LinuxEnvironment) },
-        )
-    }
+        icon = Icons.Rounded.Inventory2,
+        onClick = { onNavigate(AppRoute.LinuxEnvironment) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "overlay",
         section = SettingsNavSection.Safety,
         title = stringResource(R.string.ui_floating_window_permissions_076b77),
         keywords = "悬浮窗 浮窗 权限 overlay floating window",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.ui_floating_window_permissions_076b77),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.Layers,
-                    tint = preferenceIconTint(),
-                )
-            },
-            endActions = {
-                Text(
-                    text = stringResource(
-                        if (overlayGranted) R.string.status_authorized else R.string.status_unauthorized,
-                    ),
-                    fontSize = MiuixTheme.textStyles.body2.fontSize,
-                    color = if (overlayGranted) {
-                        MiuixTheme.colorScheme.onSurfaceVariantActions
-                    } else {
-                        MiuixTheme.colorScheme.error
-                    },
-                )
-            },
-            onClick = {
-                if (!overlayGranted) {
-                    runCatching {
-                        context.startActivity(
-                            android.content.Intent(
-                                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                android.net.Uri.parse("package:${context.packageName}"),
-                            ),
-                        )
-                    }
+        icon = Icons.Rounded.Layers,
+        endActions = {
+            Text(
+                text = stringResource(
+                    if (overlayGranted) R.string.status_authorized else R.string.status_unauthorized,
+                ),
+                fontSize = MiuixTheme.textStyles.body2.fontSize,
+                color = if (overlayGranted) {
+                    MiuixTheme.colorScheme.onSurfaceVariantActions
+                } else {
+                    MiuixTheme.colorScheme.error
+                },
+            )
+        },
+        onClick = {
+            if (!overlayGranted) {
+                runCatching {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}"),
+                        ),
+                    )
                 }
-            },
-        )
-    }
+            }
+        },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "accessibility",
         section = SettingsNavSection.Safety,
         title = stringResource(R.string.ui_accessibility_enhancement_tools_8fd257),
         keywords = "无障碍 辅助 屏幕 权限 accessibility screen",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.ui_accessibility_enhancement_tools_8fd257),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.AccessibilityNew,
-                    tint = preferenceIconTint(),
-                )
-            },
-            endActions = {
-                val enabled = accessibilityGranted || AgentAccessibilityService.isAvailable()
-                Text(
-                    text = stringResource(
-                        if (enabled) R.string.status_enabled else R.string.status_disabled,
-                    ),
-                    fontSize = MiuixTheme.textStyles.body2.fontSize,
-                    color = if (enabled) {
-                        MiuixTheme.colorScheme.onSurfaceVariantActions
-                    } else {
-                        MiuixTheme.colorScheme.primary
-                    },
-                )
-            },
-            onClick = {
-                runCatching {
-                    context.startActivity(
-                        android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS),
-                    )
-                }
-            },
-        )
-    }
+        icon = Icons.Rounded.AccessibilityNew,
+        endActions = {
+            val enabled = accessibilityGranted || AgentAccessibilityService.isAvailable()
+            Text(
+                text = stringResource(if (enabled) R.string.status_enabled else R.string.status_disabled),
+                fontSize = MiuixTheme.textStyles.body2.fontSize,
+                color = if (enabled) {
+                    MiuixTheme.colorScheme.onSurfaceVariantActions
+                } else {
+                    MiuixTheme.colorScheme.primary
+                },
+            )
+        },
+        onClick = {
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        },
+    )
 
     if (AccessibilityProtectionClient.isSupported() && (prefs != null || hasConnectedFramework)) {
         addEntry(
@@ -832,89 +682,50 @@ private fun SettingsPageContent(
         }
     }
 
-    addEntry(
+    addSwitchEntry(
         id = "device-tools",
         section = SettingsNavSection.Safety,
         title = stringResource(R.string.ui_enable_device_direct_tools_e2d595),
         keywords = "设备 手机 系统 开关 device",
-    ) {
-        SwitchPref(
-            context = context,
-            prefs = agentPrefs,
-            title = stringResource(R.string.ui_enable_device_direct_tools_e2d595),
-            key = Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS,
-            icon = Icons.Rounded.Smartphone,
-            iconTint = preferenceIconTint(),
-        )
-    }
+        key = Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS,
+        icon = Icons.Rounded.Smartphone,
+    )
 
-    addEntry(
+    addSwitchEntry(
         id = "private-read",
         section = SettingsNavSection.Safety,
         title = stringResource(R.string.ui_allow_reading_of_sensitive_device_information_feaec0),
         keywords = "隐私 数据 敏感 读取 privacy read",
-    ) {
-        SwitchPref(
-            context = context,
-            prefs = agentPrefs,
-            title = stringResource(R.string.ui_allow_reading_of_sensitive_device_information_feaec0),
-            key = Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS,
-            icon = Icons.Rounded.Visibility,
-            iconTint = preferenceIconTint(),
-        )
-    }
+        key = Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS,
+        icon = Icons.Rounded.Visibility,
+    )
 
-    addEntry(
+    addSwitchEntry(
         id = "private-write",
         section = SettingsNavSection.Safety,
         title = stringResource(R.string.ui_allow_sensitive_device_operation_3d42ea),
         keywords = "隐私 操作 敏感 修改 privacy actions",
-    ) {
-        SwitchPref(
-            context = context,
-            prefs = agentPrefs,
-            title = stringResource(R.string.ui_allow_sensitive_device_operation_3d42ea),
-            key = Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS,
-            icon = Icons.Rounded.GppMaybe,
-            iconTint = preferenceIconTint(),
-        )
-    }
+        key = Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS,
+        icon = Icons.Rounded.GppMaybe,
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "backup",
         section = SettingsNavSection.Safety,
         title = stringResource(R.string.data_backup_title),
         keywords = "备份 恢复 导入 导出 迁移 backup restore export import",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.data_backup_title),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.Description,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.DataBackup) },
-        )
-    }
+        icon = Icons.Rounded.Description,
+        onClick = { onNavigate(AppRoute.DataBackup) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "assistant",
         section = SettingsNavSection.Device,
         title = stringResource(R.string.ui_gatta_system_assistant_003e9b),
         keywords = "语音 系统 默认 助手 system default assistant",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.ui_gatta_system_assistant_003e9b),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.SupportAgent,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = openAssistantSettings,
-        )
-    }
+        icon = Icons.Rounded.SupportAgent,
+        onClick = openAssistantSettings,
+    )
 
     if (prefs != null || hasConnectedFramework) {
         addEntry(
@@ -957,343 +768,205 @@ private fun SettingsPageContent(
                 enabled = prefs != null,
             )
         }
-    }
 
-    if (prefs != null || hasConnectedFramework) {
-        addEntry(
+        addSwitchEntry(
             id = "default-assistant",
             section = SettingsNavSection.Device,
             title = stringResource(R.string.ui_automatically_set_default_assistant_f86963),
             keywords = "默认 助手 自动 default assistant",
-        ) {
-            SwitchPref(
-                context = context,
-                prefs = prefs,
-                title = stringResource(R.string.ui_automatically_set_default_assistant_f86963),
-                key = Prefs.Keys.ASSISTANT_AUTO_CONFIG,
-                icon = Icons.Rounded.Settings,
-                iconTint = preferenceIconTint(),
-            )
-        }
-    }
+            key = Prefs.Keys.ASSISTANT_AUTO_CONFIG,
+            icon = Icons.Rounded.Settings,
+            targetPrefs = prefs,
+        )
 
-    if (prefs != null || hasConnectedFramework) {
-        addEntry(
+        addSwitchEntry(
             id = "oem",
             section = SettingsNavSection.Device,
             title = stringResource(R.string.ui_enable_vendor_assistant_custom_models_c8e465),
             keywords = "小布 小爱 厂商 助手 OEM",
-        ) {
-            SwitchPref(
-                context = context,
-                prefs = prefs,
-                title = stringResource(R.string.ui_enable_vendor_assistant_custom_models_c8e465),
-                key = Prefs.Keys.AGENT_CUSTOM_MODEL,
-                icon = Icons.Rounded.Cloud,
-                iconTint = preferenceIconTint(),
-            )
-        }
-    }
+            key = Prefs.Keys.AGENT_CUSTOM_MODEL,
+            icon = Icons.Rounded.Cloud,
+            targetPrefs = prefs,
+        )
 
-    if (prefs != null || hasConnectedFramework) {
-        addEntry(
+        addSwitchEntry(
             id = "oem-prefix",
             section = SettingsNavSection.Device,
             title = stringResource(R.string.ui_only_take_over_with_agent_prefix_d17556),
             keywords = "小布 小爱 前缀 prefix",
-        ) {
-            SwitchPref(
-                context = context,
-                prefs = prefs,
-                title = stringResource(R.string.ui_only_take_over_with_agent_prefix_d17556),
-                key = Prefs.Keys.AGENT_REQUIRE_PREFIX,
-                icon = Icons.Rounded.FilterAlt,
-                iconTint = preferenceIconTint(),
-            )
-        }
-    }
+            key = Prefs.Keys.AGENT_REQUIRE_PREFIX,
+            icon = Icons.Rounded.FilterAlt,
+            targetPrefs = prefs,
+        )
 
-    if (prefs != null || hasConnectedFramework) {
-        addEntry(
+        addSwitchEntry(
             id = "circle-bar",
             section = SettingsNavSection.Device,
             title = stringResource(R.string.ui_long_press_on_the_gesture_bar_triggers_a_circle_to_s_b80117),
             keywords = "圈选 一圈即搜 手势 长按 circle to search",
-        ) {
-            SwitchPref(
-                context = context,
-                prefs = prefs,
-                title = stringResource(R.string.ui_long_press_on_the_gesture_bar_triggers_a_circle_to_s_b80117),
-                key = Prefs.Keys.GESTURE_BAR_CIRCLE_TO_SEARCH,
-                icon = Icons.Rounded.SwipeUp,
-                iconTint = preferenceIconTint(),
-            )
-        }
-    }
+            key = Prefs.Keys.GESTURE_BAR_CIRCLE_TO_SEARCH,
+            icon = Icons.Rounded.SwipeUp,
+            targetPrefs = prefs,
+        )
 
-    if (prefs != null || hasConnectedFramework) {
-        addEntry(
+        addSwitchEntry(
             id = "circle-fingers",
             section = SettingsNavSection.Device,
             title = stringResource(R.string.ui_long_press_with_two_fingers_to_trigger_a_circle_sear_ab597a),
             keywords = "圈选 一圈即搜 双指 two fingers circle",
-        ) {
-            SwitchPref(
-                context = context,
-                prefs = prefs,
-                title = stringResource(R.string.ui_long_press_with_two_fingers_to_trigger_a_circle_sear_ab597a),
-                key = Prefs.Keys.DOUBLE_FINGER_CIRCLE_TO_SEARCH,
-                icon = Icons.Rounded.TouchApp,
-                iconTint = preferenceIconTint(),
-            )
-        }
-    }
+            key = Prefs.Keys.DOUBLE_FINGER_CIRCLE_TO_SEARCH,
+            icon = Icons.Rounded.TouchApp,
+            targetPrefs = prefs,
+        )
 
-    if (prefs != null || hasConnectedFramework) {
-        addEntry(
+        addSwitchEntry(
             id = "gemini-hey",
             section = SettingsNavSection.Device,
             title = stringResource(R.string.ui_maintain_hey_google_detection_after_screen_rest_9d6877),
             keywords = "Gemini Hey Google 息屏",
-        ) {
-            SwitchPref(
-                context = context,
-                prefs = prefs,
-                title = stringResource(R.string.ui_maintain_hey_google_detection_after_screen_rest_9d6877),
-                key = Prefs.Keys.HOTWORD_SELF_HEAL,
-                icon = Icons.Rounded.Hearing,
-                iconTint = preferenceIconTint(),
-            )
-        }
-    }
+            key = Prefs.Keys.HOTWORD_SELF_HEAL,
+            icon = Icons.Rounded.Hearing,
+            targetPrefs = prefs,
+        )
 
-    if (prefs != null || hasConnectedFramework) {
-        addEntry(
+        addSwitchEntry(
             id = "gemini-lock",
             section = SettingsNavSection.Device,
             title = stringResource(R.string.ui_lock_screen_evokes_automatic_voice_input_1cde18),
             keywords = "Gemini 锁屏 lock",
-        ) {
-            SwitchPref(
-                context = context,
-                prefs = prefs,
-                title = stringResource(R.string.ui_lock_screen_evokes_automatic_voice_input_1cde18),
-                key = Prefs.Keys.LOCKSCREEN_VOICE_COMMAND,
-                icon = Icons.Rounded.Lock,
-                iconTint = preferenceIconTint(),
-            )
-        }
-    }
+            key = Prefs.Keys.LOCKSCREEN_VOICE_COMMAND,
+            icon = Icons.Rounded.Lock,
+            targetPrefs = prefs,
+        )
 
-    if (prefs != null || hasConnectedFramework) {
-        addEntry(
+        addSwitchEntry(
             id = "gemini-screen",
             section = SettingsNavSection.Device,
             title = stringResource(R.string.ui_bright_screen_evokes_automatic_voice_input_4358fe),
             keywords = "Gemini 亮屏 screen",
-        ) {
-            SwitchPref(
-                context = context,
-                prefs = prefs,
-                title = stringResource(R.string.ui_bright_screen_evokes_automatic_voice_input_4358fe),
-                key = Prefs.Keys.SCREEN_ON_VOICE_COMMAND,
-                icon = Icons.Rounded.SettingsVoice,
-                iconTint = preferenceIconTint(),
-            )
-        }
+            key = Prefs.Keys.SCREEN_ON_VOICE_COMMAND,
+            icon = Icons.Rounded.SettingsVoice,
+            targetPrefs = prefs,
+        )
     }
 
     if (capabilities.root.isGranted || hasUsedSystemizer) {
-        addEntry(
+        addArrowEntry(
             id = "gemini-system",
             section = SettingsNavSection.Device,
             title = stringResource(R.string.ui_convert_google_apps_to_system_apps_0f6d89),
             keywords = "Gemini Google 系统应用 system app",
-        ) {
-            GattaArrowPreference(
-                title = stringResource(R.string.ui_convert_google_apps_to_system_apps_0f6d89),
-                startAction = {
-                    GattaPreferenceIcon(
-                        icon = Icons.Rounded.Inventory,
-                        tint = preferenceIconTint(),
-                        enabled = !installingSystemizer,
-                    )
-                },
-                summary = if (capabilities.root.isGranted) null else stringResource(R.string.capability_root_required),
-                enabled = !installingSystemizer,
-                holdDownState = showSystemizerDialog,
-                onClick = {
-                    if (!capabilities.root.isGranted) {
-                        onNavigate(AppRoute.SystemEnhance)
-                    } else if (!installingSystemizer) {
-                        showSystemizerDialog = true
-                    }
-                },
-            )
-        }
-    }
-
-    addEntry(
-        id = "enhance",
-        section = SettingsNavSection.Device,
-        title = stringResource(R.string.capability_enhancements),
-        keywords = "系统增强 系统集成 手机 system integration",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.capability_enhancements),
-            startAction = { GattaPreferenceIcon(Icons.Rounded.Security, tint = preferenceIconTint()) },
-            onClick = { onNavigate(AppRoute.SystemEnhance) },
-        )
-    }
-
-    addEntry(
-        id = "framework",
-        section = SettingsNavSection.Advanced,
-        title = stringResource(R.string.nav_modules),
-        keywords = "模块 Magisk LSPosed framework" + " " + stringResource(R.string.nav_modules_hint),
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_modules),
-            summary = stringResource(R.string.nav_modules_hint),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = GattaIcons.layers,
-                    tint = preferenceIconTint(),
-                )
-            },
-
-            onClick = { onNavigate(AppRoute.FrameworkManager) },
-        )
-    }
-
-    addEntry(
-        id = "boot",
-        section = SettingsNavSection.Advanced,
-        title = stringResource(R.string.nav_boot),
-        keywords = "开机 自启 模块 boot module" + " " + stringResource(R.string.nav_boot_hint),
-    ) {
-        GattaArrowPreference(
-            title = if (installingBootModule) stringResource(R.string.nav_boot_busy) else stringResource(R.string.nav_boot),
-            summary = stringResource(R.string.nav_boot_hint),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.PowerSettingsNew,
-                    tint = preferenceIconTint(),
-                )
-            },
+            icon = Icons.Rounded.Inventory,
+            summary = if (capabilities.root.isGranted) null else stringResource(R.string.capability_root_required),
+            enabled = !installingSystemizer,
+            holdDownState = showSystemizerDialog,
             onClick = {
-                if (!installingBootModule) {
-                    installingBootModule = true
-                    coroutineScope.launch {
-                        if (!RootAccess.isGranted) RootAccess.request(context).join()
-                        val result = GattaCoreBootModuleInstaller.installOrUpgrade(context)
-                        installingBootModule = false
-                        val message = when (result) {
-                            is BootModuleInstallResult.Installed ->
-                                context.getString(R.string.settings_boot_installed, result.version)
-                            BootModuleInstallResult.RootRequired ->
-                                context.getString(R.string.settings_boot_root_required)
-                            is BootModuleInstallResult.Failed ->
-                                context.getString(R.string.settings_boot_failed, result.code)
-                        }
-                        Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
-                    }
+                if (!capabilities.root.isGranted) {
+                    onNavigate(AppRoute.SystemEnhance)
+                } else if (!installingSystemizer) {
+                    showSystemizerDialog = true
                 }
             },
         )
     }
 
-    addEntry(
+    addArrowEntry(
+        id = "enhance",
+        section = SettingsNavSection.Device,
+        title = stringResource(R.string.capability_enhancements),
+        keywords = "系统增强 系统集成 手机 system integration",
+        icon = Icons.Rounded.Security,
+        onClick = { onNavigate(AppRoute.SystemEnhance) },
+    )
+
+    addArrowEntry(
+        id = "framework",
+        section = SettingsNavSection.Advanced,
+        title = stringResource(R.string.nav_modules),
+        keywords = "模块 Magisk LSPosed framework " + stringResource(R.string.nav_modules_hint),
+        iconRes = GattaIcons.layers,
+        summary = stringResource(R.string.nav_modules_hint),
+        onClick = { onNavigate(AppRoute.FrameworkManager) },
+    )
+
+    val bootTitle = stringResource(R.string.nav_boot)
+    addArrowEntry(
+        id = "boot",
+        section = SettingsNavSection.Advanced,
+        title = bootTitle,
+        displayTitle = if (installingBootModule) stringResource(R.string.nav_boot_busy) else bootTitle,
+        keywords = "开机 自启 模块 boot module " + stringResource(R.string.nav_boot_hint),
+        icon = Icons.Rounded.PowerSettingsNew,
+        summary = stringResource(R.string.nav_boot_hint),
+        onClick = {
+            if (!installingBootModule) {
+                installingBootModule = true
+                coroutineScope.launch {
+                    if (!RootAccess.isGranted) RootAccess.request(context).join()
+                    val result = GattaCoreBootModuleInstaller.installOrUpgrade(context)
+                    installingBootModule = false
+                    val message = when (result) {
+                        is BootModuleInstallResult.Installed ->
+                            context.getString(R.string.settings_boot_installed, result.version)
+                        BootModuleInstallResult.RootRequired ->
+                            context.getString(R.string.settings_boot_root_required)
+                        is BootModuleInstallResult.Failed ->
+                            context.getString(R.string.settings_boot_failed, result.code)
+                    }
+                    Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
+                }
+            }
+        },
+    )
+
+    addArrowEntry(
         id = "privilege",
         section = SettingsNavSection.Advanced,
         title = stringResource(R.string.nav_privilege),
-        keywords = "高级 权限 中枢 advanced privileges" + " " + stringResource(R.string.nav_privilege_hint),
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_privilege),
-            summary = stringResource(R.string.nav_privilege_hint),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = GattaIcons.shield,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.PrivilegeHub) },
-        )
-    }
+        keywords = "高级 权限 中枢 advanced privileges " + stringResource(R.string.nav_privilege_hint),
+        iconRes = GattaIcons.shield,
+        summary = stringResource(R.string.nav_privilege_hint),
+        onClick = { onNavigate(AppRoute.PrivilegeHub) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "hooks",
         section = SettingsNavSection.Advanced,
         title = stringResource(R.string.nav_hooks),
-        keywords = "高级 脚本 hook script" + " " + stringResource(R.string.nav_hooks_hint),
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_hooks),
-            summary = stringResource(R.string.nav_hooks_hint),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = GattaIcons.sliders,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.HookScripts) },
-        )
-    }
+        keywords = "高级 脚本 hook script " + stringResource(R.string.nav_hooks_hint),
+        iconRes = GattaIcons.sliders,
+        summary = stringResource(R.string.nav_hooks_hint),
+        onClick = { onNavigate(AppRoute.HookScripts) },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "hub",
         section = SettingsNavSection.Extras,
         title = stringResource(R.string.nav_explore),
-        keywords = "功能 导航 浏览 hub capability" + " " + stringResource(R.string.nav_explore_hint),
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.nav_explore),
-            summary = stringResource(R.string.nav_explore_hint),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = GattaIcons.grid,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.CapabilityHub) },
-        )
-    }
+        keywords = "功能 导航 浏览 hub capability " + stringResource(R.string.nav_explore_hint),
+        iconRes = GattaIcons.grid,
+        summary = stringResource(R.string.nav_explore_hint),
+        onClick = { onNavigate(AppRoute.CapabilityHub) },
+    )
 
-    addEntry(
+    addSwitchEntry(
         id = "eigenflux-enable",
         section = SettingsNavSection.Extras,
         title = stringResource(R.string.eigenflux_enabled),
         keywords = "EigenFlux 社区 开关 community",
-    ) {
-        SwitchPref(
-            context = context,
-            prefs = agentPrefs,
-            title = stringResource(R.string.eigenflux_enabled),
-            key = Prefs.Keys.AGENT_EIGENFLUX_TOOLS,
-            icon = Icons.Rounded.Public,
-            iconTint = preferenceIconTint(),
-        )
-    }
+        key = Prefs.Keys.AGENT_EIGENFLUX_TOOLS,
+        icon = Icons.Rounded.Public,
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "eigenflux",
         section = SettingsNavSection.Extras,
         title = stringResource(R.string.eigenflux_title),
-        keywords = "EigenFlux 社区 智能体 community" + " " + stringResource(R.string.eigenflux_entry_summary),
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.eigenflux_title),
-            summary = stringResource(R.string.eigenflux_entry_summary),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.Public,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { onNavigate(AppRoute.EigenFlux) },
-        )
-    }
+        keywords = "EigenFlux 社区 智能体 community " + stringResource(R.string.eigenflux_entry_summary),
+        icon = Icons.Rounded.Public,
+        summary = stringResource(R.string.eigenflux_entry_summary),
+        onClick = { onNavigate(AppRoute.EigenFlux) },
+    )
 
     addEntry(
         id = "version",
@@ -1315,67 +988,35 @@ private fun SettingsPageContent(
         )
     }
 
-    addEntry(
+    addArrowEntry(
         id = "update",
         section = SettingsNavSection.Support,
         title = stringResource(R.string.ui_about_update_title),
         keywords = "更新 升级 下载 update",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.ui_about_update_title),
-            summary = if (checkingUpdate) {
-                stringResource(R.string.ui_about_update_checking)
-            } else {
-                null
-            },
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.SystemUpdate,
-                    tint = preferenceIconTint(),
-                    enabled = !checkingUpdate,
-                )
-            },
-            enabled = !checkingUpdate,
-            onClick = checkForUpdate,
-        )
-    }
+        icon = Icons.Rounded.SystemUpdate,
+        summary = if (checkingUpdate) stringResource(R.string.ui_about_update_checking) else null,
+        enabled = !checkingUpdate,
+        onClick = checkForUpdate,
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "feedback",
         section = SettingsNavSection.Support,
         title = stringResource(R.string.ui_about_feedback_title),
         keywords = "反馈 问题 支持 feedback support",
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.ui_about_feedback_title),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.BugReport,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { openUrl("https://github.com/quw11113-star/GattaCore/issues") },
-        )
-    }
+        icon = Icons.Rounded.BugReport,
+        onClick = { openUrl("https://github.com/quw11113-star/GattaCore/issues") },
+    )
 
-    addEntry(
+    addArrowEntry(
         id = "repository",
         section = SettingsNavSection.Support,
         title = stringResource(R.string.ui_about_github_star_title),
-        keywords = "源码 GitHub source repository" + " " + stringResource(R.string.ui_about_github_star_hint),
-    ) {
-        GattaArrowPreference(
-            title = stringResource(R.string.ui_about_github_star_title),
-            summary = stringResource(R.string.ui_about_github_star_hint),
-            startAction = {
-                GattaPreferenceIcon(
-                    icon = Icons.Rounded.Code,
-                    tint = preferenceIconTint(),
-                )
-            },
-            onClick = { openUrl("https://github.com/quw11113-star/GattaCore") },
-        )
-    }
+        keywords = "源码 GitHub source repository " + stringResource(R.string.ui_about_github_star_hint),
+        icon = Icons.Rounded.Code,
+        summary = stringResource(R.string.ui_about_github_star_hint),
+        onClick = { openUrl("https://github.com/quw11113-star/GattaCore") },
+    )
 
     SettingsNavigation(
         entries = entries,

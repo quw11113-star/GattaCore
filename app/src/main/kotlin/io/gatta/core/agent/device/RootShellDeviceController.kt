@@ -605,15 +605,17 @@ internal class RootShellDeviceController(
                     .put("attempts", attempts)
                     .toString()
             }
-            val focus = focusedWindow()
-            if (focus.optString("package") == target) {
-                return JSONObject()
-                    .put("ok", true)
-                    .put("tool", "wait_for_package")
-                    .put("package_name", target)
-                    .put("attempts", attempts)
-                    .put("focus", focus)
-                    .toString()
+            if (lastPackage.isBlank()) {
+                val focus = focusedWindow()
+                if (focus.optString("package") == target) {
+                    return JSONObject()
+                        .put("ok", true)
+                        .put("tool", "wait_for_package")
+                        .put("package_name", target)
+                        .put("attempts", attempts)
+                        .put("focus", focus)
+                        .toString()
+                }
             }
             Thread.sleep(350)
         }
@@ -1166,7 +1168,7 @@ internal class RootShellDeviceController(
         getAttributeValue(null, name).orEmpty()
 
     private fun String.toRectOrNull(): Rect? {
-        val match = Regex("""\[(\-?\d+),(\-?\d+)]\[(\-?\d+),(\-?\d+)]""").find(this) ?: return null
+        val match = RECT_BOUNDS_REGEX.find(this) ?: return null
         return Rect(
             match.groupValues[1].toInt(),
             match.groupValues[2].toInt(),
@@ -1426,6 +1428,7 @@ internal class RootShellDeviceController(
         }
 
         companion object {
+        private val RECT_BOUNDS_REGEX = Regex("""\[(\-?\d+),(\-?\d+)]\[(\-?\d+),(\-?\d+)]""")
             fun notRequested(): ScreenCapture = ScreenCapture(
                 image = null,
                 source = "none",
@@ -1473,6 +1476,7 @@ internal class RootShellDeviceController(
     }
 
     companion object {
+        private val RECT_BOUNDS_REGEX = Regex("""\[(\-?\d+),(\-?\d+)]\[(\-?\d+),(\-?\d+)]""")
         private const val MAX_INPUT_TEXT_CHARS = 1_000
         private const val MAX_REPLACE_TEXT_CHARS = 4_000
         private const val MAX_CLIPBOARD_TEXT_CHARS = 20_000

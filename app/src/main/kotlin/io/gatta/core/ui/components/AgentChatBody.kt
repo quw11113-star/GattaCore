@@ -11,10 +11,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -34,9 +30,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -44,10 +37,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.DocumentScanner
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.RocketLaunch
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.runtime.Composable
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import androidx.compose.runtime.LaunchedEffect
@@ -67,22 +56,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.gatta.core.R
@@ -120,11 +99,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.IconButtonDefaults
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.squircle.squircleBorder
-import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -186,6 +162,7 @@ internal fun AgentChatBody(
     isDrawerOpen: Boolean = false,
     modifier: Modifier = Modifier,
     goalConversationId: String? = null,
+    onStartGoal: (String) -> Unit = {},
     onAdvanceGoal: (String) -> Unit = {},
 ) 
 {
@@ -354,6 +331,7 @@ internal fun AgentChatBody(
             replySuggestions = replySuggestions,
             onQuickPrompt = onQuickPrompt,
             goalConversationId = goalConversationId,
+            onStartGoal = onStartGoal,
             onAdvanceGoal = onAdvanceGoal,
             onRunTraceClick = onRunTraceClick,
             onOpenBrowser = onOpenBrowser,
@@ -425,6 +403,7 @@ private fun AgentChatScaffold(
     onHistoryViewportChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     goalConversationId: String? = null,
+    onStartGoal: (String) -> Unit = {},
     onAdvanceGoal: (String) -> Unit = {},
 ) {
     // The background stays continuous, but messages have their own measured viewport
@@ -505,6 +484,7 @@ private fun AgentChatScaffold(
                 onQuickPrompt = onQuickPrompt,
                 replySuggestions = replySuggestions,
             goalConversationId = goalConversationId,
+            onStartGoal = onStartGoal,
             onAdvanceGoal = onAdvanceGoal,
             )
             }
@@ -619,7 +599,11 @@ internal fun AgentConversationMessages(
             }
     }
     val earlierMessagesItemCount = if (hasEarlierMessages) 1 else 0
-    val bottomItemIndex = timelineEntries.size + earlierMessagesItemCount
+    val trailingItemsBeforeSentinel =
+        (if (isCompacting) 1 else 0) +
+            (if (isStreaming && visibleMessages.lastOrNull() is UserMessageUi) 1 else 0) +
+            1 // live-deck
+    val bottomItemIndex = earlierMessagesItemCount + timelineEntries.size + trailingItemsBeforeSentinel
     val isUserDragging by scrollState.interactionSource.collectIsDraggedAsState()
     val isAtBottom by remember(scrollState) {
         derivedStateOf { !scrollState.canScrollForward }
@@ -1187,6 +1171,7 @@ private fun AgentChatBottomBar(
     replySuggestions: List<String> = emptyList(),
     // 目标推进：agent 侧自己驱动，界面只显示和查看进度。
     goalConversationId: String? = null,
+    onStartGoal: (String) -> Unit = {},
     onAdvanceGoal: (String) -> Unit = {},
     onOpenModelProviders: () -> Unit = {},
 ) {
@@ -1227,6 +1212,7 @@ private fun AgentChatBottomBar(
                 onModelSelected = onModelSelected,
                 onSubmit = onSubmit,
                 onInterruptAndSubmit = onInterruptAndSubmit,
+                onStartGoal = onStartGoal,
                 onAdvanceGoal = onAdvanceGoal,
                 onSteerQueuedMessage = onSteerQueuedMessage,
                 onRecallQueuedMessage = onRecallQueuedMessage,
@@ -1276,161 +1262,6 @@ internal fun shouldRequestInitialBottom(
     keepBottomAnchored: Boolean,
     isUserDragging: Boolean,
 ): Boolean = isStreaming && keepBottomAnchored && !isUserDragging
-
-@Composable
-private fun EmptyChatState(
-    showSuggestions: Boolean,
-    onSuggestionClick: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val character = LocalRoleplayChat.current
-    val isCharacterConversation = character != null
-    val suggestions = listOf(
-        SuggestionItem(
-            title = stringResource(R.string.ui_analyze_current_screen_ebf08f),
-            hint = stringResource(R.string.suggestion_analyze_screen_hint),
-            icon = Icons.Rounded.DocumentScanner,
-            prompt = stringResource(R.string.suggestion_analyze_screen_prompt),
-        ),
-        SuggestionItem(
-            title = stringResource(R.string.ui_open_wechat_6b2c28),
-            hint = stringResource(R.string.suggestion_open_wechat_hint),
-            icon = Icons.Rounded.RocketLaunch,
-            prompt = stringResource(R.string.suggestion_open_wechat_prompt),
-        ),
-        SuggestionItem(
-            title = stringResource(R.string.ui_browse_the_web_da7afb),
-            hint = stringResource(R.string.suggestion_browse_web_hint),
-            icon = Icons.Rounded.Language,
-            prompt = stringResource(R.string.suggestion_browse_web_prompt),
-        ),
-        SuggestionItem(
-            title = stringResource(R.string.ui_check_memory_pressure_2d9600),
-            hint = stringResource(R.string.suggestion_memory_pressure_hint),
-            icon = Icons.Rounded.Terminal,
-            prompt = stringResource(R.string.suggestion_memory_pressure_prompt),
-        ),
-    )
-
-    // V4 / Grok 版空态：左对齐的大标题 + 2 x 2 建议卡，每张卡带一行说明。
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(start = 22.dp, end = 22.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.Start,
-    ) {
-        if (character != null) {
-            CharacterAvatar(
-                name = character.characterName,
-                avatarPath = character.avatarPath,
-                size = 88.dp,
-                shape = CircleShape,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = character.characterName,
-                style = MiuixTheme.textStyles.title2,
-                color = MiuixTheme.colorScheme.onSurface,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = stringResource(R.string.chat_character_story_start),
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                textAlign = TextAlign.Start,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            Text(
-                text = stringResource(R.string.ui_how_can_i_help_you_e75391),
-                style = MiuixTheme.textStyles.headline1,
-                color = MiuixTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Start,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 24.dp),
-            )
-        }
-
-        AnimatedVisibility(
-            visible = showSuggestions && !isCharacterConversation,
-            enter = fadeIn(
-                animationSpec = tween(durationMillis = 220)
-            ) + slideInVertically(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-                initialOffsetY = { it / 3 },
-            ),
-            exit = fadeOut(
-                animationSpec = tween(durationMillis = 130)
-            ) + slideOutVertically(
-                animationSpec = tween(durationMillis = 180),
-                targetOffsetY = { it / 4 },
-            ),
-        ) {
-            // 竖向轻列表：没有卡片底色和描边，一行一个入口。
-            Column(modifier = Modifier.fillMaxWidth()) {
-                suggestions.forEach { item ->
-                    SuggestionCard(
-                        item = item,
-                        onClick = { onSuggestionClick(item.prompt) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SuggestionCard(
-    item: SuggestionItem,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = item.icon,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.title,
-                style = MiuixTheme.textStyles.body1,
-                color = MiuixTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = item.hint,
-                style = MiuixTheme.textStyles.footnote2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-private data class SuggestionItem(
-    val title: String,
-    val hint: String,
-    val icon: ImageVector,
-    val prompt: String,
-)
 
 /**
  * 请求已发出、模型还没返回第一个 token 时的占位提示。

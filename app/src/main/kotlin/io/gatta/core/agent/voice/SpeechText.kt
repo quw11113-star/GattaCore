@@ -8,8 +8,14 @@ import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 import org.intellij.markdown.parser.MarkdownParser
 
 internal object SpeechText {
+    private val GFM_FLAVOUR = GFMFlavourDescriptor()
+    private val SPACES_REGEX = Regex("[ \\t]+")
+    private val REPEATED_PUNCT_REGEX = Regex("([。！？.!?])\\1+")
+    private val NEWLINE_SPACES_REGEX = Regex("\\s*\\n\\s*")
+    private val MULTI_NEWLINE_REGEX = Regex("\\n{2,}")
+
     fun readable(markdown: String): String {
-        val root = MarkdownParser(GFMFlavourDescriptor())
+        val root = MarkdownParser(GFM_FLAVOUR)
             .buildMarkdownTreeFromString(markdown)
         val raw = buildString {
             fun appendNode(node: ASTNode) {
@@ -50,10 +56,10 @@ internal object SpeechText {
             appendNode(root)
         }
         return stripStageDirections(raw)
-            .replace(Regex("[ \\t]+"), " ")
-            .replace(Regex("([。！？.!?])\\1+"), "$1")
-            .replace(Regex("\\s*\\n\\s*"), "\n")
-            .replace(Regex("\\n{2,}"), "\n")
+            .replace(SPACES_REGEX, " ")
+            .replace(REPEATED_PUNCT_REGEX, "$1")
+            .replace(NEWLINE_SPACES_REGEX, "\n")
+            .replace(MULTI_NEWLINE_REGEX, "\n")
             .trim()
             .trimStart('。', '，', ',', '.', '、')
     }

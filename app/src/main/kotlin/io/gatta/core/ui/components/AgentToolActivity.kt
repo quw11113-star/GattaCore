@@ -835,16 +835,20 @@ private fun MiniTerminal(
         }
     }
 
-    val blinkTransition = rememberInfiniteTransition(label = "term-cursor")
-    val blinkAlpha by blinkTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 420, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "cursor-alpha",
-    )
+    val blinkAlpha = if (running && typed >= command.length) {
+        val blinkTransition = rememberInfiniteTransition(label = "term-cursor")
+        blinkTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 420, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "cursor-alpha",
+        )
+    } else {
+        null
+    }
 
     val lines = remember(output) {
         output?.takeIf { it.isNotBlank() }
@@ -876,11 +880,12 @@ private fun MiniTerminal(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (running && typed >= command.length) {
+            if (blinkAlpha != null) {
                 Text(
                     text = "▌",
                     style = InstrumentType.monoBody.copy(fontSize = 11.sp),
-                    color = palette.accent.copy(alpha = blinkAlpha),
+                    color = palette.accent,
+                    modifier = Modifier.graphicsLayer { alpha = blinkAlpha.value },
                 )
             }
         }

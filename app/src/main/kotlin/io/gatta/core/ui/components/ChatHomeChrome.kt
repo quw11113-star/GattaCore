@@ -36,7 +36,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,10 +60,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.gatta.core.R
-import io.gatta.core.ui.model.AgentChatMessageUi
-import io.gatta.core.ui.model.AgentMessageUi
 import io.gatta.core.ui.model.ConversationSummaryUi
-import io.gatta.core.ui.model.TokenUsageUi
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
@@ -83,83 +79,6 @@ internal enum class ChatDrawerNav(val labelRes: Int, val iconRes: Int, val keywo
 }
 
 private val ChatHeaderActionSize = 38.dp
-
-internal fun latestUsage(messages: List<AgentChatMessageUi>): TokenUsageUi? =
-    messages.asReversed()
-        .filterIsInstance<AgentMessageUi>()
-        .firstOrNull { it.usage != null && !it.usage.isEmpty }
-        ?.usage
-
-@Composable
-internal fun ChatMinimalHeader(
-    conversationTitle: String,
-    modelName: String,
-    usage: TokenUsageUi? = null,
-    subagentRunning: Int = 0,
-    subagentUnread: Int = 0,
-    onOpenSubagentTasks: () -> Unit = {},
-    onOpenDrawer: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalInstrumentPalette.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(palette.headerBg)
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(
-            onClick = onOpenDrawer,
-            minWidth = ChatHeaderActionSize,
-            minHeight = ChatHeaderActionSize,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Menu,
-                contentDescription = stringResource(R.string.chat_drawer_open),
-                modifier = Modifier.size(20.dp),
-                tint = palette.textPrimary,
-            )
-        }
-        Spacer(Modifier.width(6.dp))
-        ApiQuotaChip(compact = true)
-        usage?.let {
-            Spacer(Modifier.width(6.dp))
-            ChatUsageChip(usage = it, compact = true)
-        }
-        Spacer(Modifier.width(8.dp))
-        Column(
-            modifier = Modifier
-                .weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            Text(
-                text = conversationTitle,
-                style = MiuixTheme.textStyles.body2,
-                color = palette.textPrimary,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = modelName,
-                style = InstrumentType.monoCaption,
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (subagentRunning > 0 || subagentUnread > 0) {
-            Spacer(Modifier.width(6.dp))
-            ChatSubagentCapsule(
-                running = subagentRunning,
-                unread = subagentUnread,
-                onClick = onOpenSubagentTasks,
-            )
-        }
-    }
-}
 
 /**
  * 极简仪器风会话侧栏（无底部导航栏版）：

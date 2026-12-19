@@ -190,4 +190,18 @@ internal class AgentRunController {
     }
 }
 
+internal fun Throwable.hasCancellationInCauseChain(): Boolean {
+    var cur: Throwable? = this
+    repeat(16) {
+        val current = cur ?: return false
+        if (current is AgentRunCancelledException ||
+            current is kotlinx.coroutines.CancellationException
+        ) {
+            return true
+        }
+        cur = current.cause?.takeIf { it !== current }
+    }
+    return false
+}
+
 internal class AgentRunCancelledException : RuntimeException("Agent run cancelled")
