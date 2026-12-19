@@ -6,10 +6,6 @@
 
 <p align="center"><a href="https://github.com/Mangi-11/Claude/stargazers"><img src="https://img.shields.io/github/stars/Mangi-11/Claude?logo=github&amp;label=Stars&amp;color=1677FF" alt="GitHub Stars"></a> <a href="https://github.com/Mangi-11/Claude/releases"><img src="https://img.shields.io/github/downloads/Mangi-11/Claude/total?logo=github&amp;label=Downloads&amp;color=1677FF" alt="GitHub Releases 累计下载量"></a> <img src="https://img.shields.io/badge/minSdk-33-3DDC84?logo=android&amp;logoColor=white" alt="minSdk 33"> <img src="https://img.shields.io/badge/Assistant%20Integrations-ColorOS%20%26%20HyperOS-1677FF" alt="Assistant integrations for ColorOS and HyperOS"></p>
 
-<p align="center">
-  <a href="https://trendshift.io/repositories/116433"><img src="https://trendshift.io/api/badge/trendshift/repositories/116433/daily?language=Kotlin" alt="GattaCore · Trendshift Kotlin 日榜" width="250" height="55"></a>
-</p>
-
 GattaCore 是为手机和移动设备设计的 AI Agent，结合了 [Codex](https://openai.com/codex/) 这类 Coding Agent 自主规划与执行任务的能力，以及[豆包手机助手](https://o.doubao.com/)所展示的 GUI Agent 跨应用操作方式。它可以处理文件、执行命令、编写代码，也能深入 Android 系统与厂商应用，直接获取个人上下文、调用系统与一方应用的原生接口。
 
 不同于仅停留在无障碍模拟点击或通用 Root Shell 的第三方 Agent，GattaCore 对标的是手机厂商预装的一方系统助手。项目针对 Android 系统服务与厂商一方应用做了大量深度适配，目标是提供真正的**系统级 AI 助手体验**：

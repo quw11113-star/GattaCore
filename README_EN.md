@@ -6,10 +6,6 @@
 
 <p align="center"><a href="https://github.com/Mangi-11/Claude/stargazers"><img src="https://img.shields.io/github/stars/Mangi-11/Claude?logo=github&amp;label=Stars&amp;color=1677FF" alt="GitHub Stars"></a> <a href="https://github.com/Mangi-11/Claude/releases"><img src="https://img.shields.io/github/downloads/Mangi-11/Claude/total?logo=github&amp;label=Downloads&amp;color=1677FF" alt="Total GitHub Releases downloads"></a> <img src="https://img.shields.io/badge/minSdk-33-3DDC84?logo=android&amp;logoColor=white" alt="minSdk 33"> <img src="https://img.shields.io/badge/Assistant%20Integrations-ColorOS%20%26%20HyperOS-1677FF" alt="Assistant integrations for ColorOS and HyperOS"></p>
 
-<p align="center">
-  <a href="https://trendshift.io/repositories/116433"><img src="https://trendshift.io/api/badge/trendshift/repositories/116433/daily?language=Kotlin" alt="GattaCore · Trendshift Kotlin 日榜" width="250" height="55"></a>
-</p>
-
 GattaCore is an AI agent designed for phones and other mobile devices. It pairs the autonomous task planning and execution familiar from coding agents such as [Codex](https://openai.com/codex/) with the GUI-driven, cross-app interaction demonstrated by [Doubao Phone Assistant](https://o.doubao.com/). It can work with files, run commands, and write code, and it integrates deeply with Android and OEM apps to retrieve personal context and invoke native system and first-party app interfaces.
 
 Unlike third-party Android agents that stop at accessibility screen tapping or generic root shell execution, GattaCore benchmarks itself against built-in first-party system assistants from phone makers. With extensive integration across Android system services and OEM first-party apps, its goal is to deliver a true **system-level AI assistant experience**:
