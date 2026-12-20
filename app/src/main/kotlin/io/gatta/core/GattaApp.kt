@@ -75,6 +75,9 @@ class GattaApp : Application(), XposedServiceHelper.OnServiceListener {
         SubagentTaskRuntime.start(this)
         io.gatta.core.agent.taskqueue.LongTaskOrchestrator.start(this)
         SettingsDataStore.init(this)
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching { SettingsDataStore.promptPresetStudioState() }
+        }
         val predictiveBackEnabled = runBlocking(Dispatchers.IO) {
             AppearanceSettingsRepository.settings().predictiveBackEnabled
         }

@@ -8,9 +8,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,6 +43,7 @@ internal val GattaAssistantDefaultSuggestions = listOf(
     "屏幕上有什么值得注意的信息",
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun GattaAssistantSuggestions(
     onSuggestionClick: (String) -> Unit,
@@ -47,8 +51,11 @@ internal fun GattaAssistantSuggestions(
     suggestions: List<String> = GattaAssistantDefaultSuggestions,
     modifier: Modifier = Modifier,
     visible: Boolean = true,
+    initialDelayMs: Long = 900L,
+    onSuggestionLongClick: ((String) -> Unit)? = null,
 ) {
     if (suggestions.isEmpty()) return
+    val haptic = LocalHapticFeedback.current
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
@@ -67,12 +74,12 @@ internal fun GattaAssistantSuggestions(
             suggestions.forEachIndexed { index, suggestion ->
                 val transform = remember(suggestion) { Animatable(0f) }
                 val opacity = remember(suggestion) { Animatable(0f) }
-                LaunchedEffect(visible, suggestion) {
+                LaunchedEffect(visible, suggestion, initialDelayMs) {
                     if (visible) {
                         transform.snapTo(0f)
                         opacity.snapTo(0f)
-                        // 越靠后的条目越早入场：三条错开约 100ms，数量变化时也不串位。
-                        delay(900L + (suggestions.lastIndex - index).coerceAtLeast(0) * 100L)
+                        // 首屏保留入场节奏；回答后动态建议到达即刻浮现。
+                        delay(initialDelayMs + (suggestions.lastIndex - index).coerceAtLeast(0) * 80L)
                         coroutineScope {
                             launch {
                                 transform.animateTo(
@@ -80,7 +87,7 @@ internal fun GattaAssistantSuggestions(
                                     animationSpec = spring(dampingRatio = 0.7f, stiffness = 109.66f),
                                 )
                             }
-                            launch { opacity.animateTo(1f, tween(350)) }
+                            launch { opacity.animateTo(1f, tween(300)) }
                         }
                     } else {
                         coroutineScope {
@@ -101,7 +108,16 @@ internal fun GattaAssistantSuggestions(
                         .clip(CircleShape)
                         .background(colors.input)
                         .border(0.75.dp, colors.chipStroke, CircleShape)
-                        .clickable(enabled = visible) { onSuggestionClick(suggestion) }
+                        .combinedClickable(
+                            enabled = visible,
+                            onClick = { onSuggestionClick(suggestion) },
+                            onLongClick = onSuggestionLongClick?.let { handler ->
+                                {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    handler(suggestion)
+                                }
+                            },
+                        )
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {

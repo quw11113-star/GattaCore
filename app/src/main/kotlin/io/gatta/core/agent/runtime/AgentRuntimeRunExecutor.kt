@@ -364,13 +364,21 @@ internal class AgentRuntimeRunExecutor(
             } else {
                 null
             }
+            val (adaptedConfig, adaptedRoleplayContext) = if (request.operation == AgentRuntimeWire.OP_CHAT) {
+                io.gatta.core.agent.preset.PromptPresetRuntimeStore.applyForRun(
+                    config = request.config,
+                    roleplayContext = roleplayContext,
+                )
+            } else {
+                request.config to roleplayContext
+            }
             val completedResponse = peerSwarmResponse ?: AgentModelClient.complete(
-                config = request.config,
+                config = adaptedConfig,
                 sessionId = request.effectiveModelSessionId,
                 operationId = request.runId,
                 initialUserMessageId = uiPayload?.promptMessageId(request.runId) ?: "user-${request.runId}",
                 initialSupplementIndex = uiPayload?.lastSupplementIndex ?: 0,
-                roleplayContext = roleplayContext,
+                roleplayContext = adaptedRoleplayContext,
                 rewriteReply = request.operation == AgentRuntimeWire.OP_REWRITE_REPLY,
                 compactOnly = request.operation == AgentRuntimeWire.OP_COMPACT,
                 onContextSnapshot = { snapshot ->

@@ -919,8 +919,8 @@ private fun sectionFor(route: Any?): SkeletonSection = when (route) {
     is AppRoute.McpServerDetail, AppRoute.Extensions, AppRoute.CapabilityHub,
     AppRoute.SystemEnhance, AppRoute.Permissions -> SkeletonSection.ABILITY
     AppRoute.Characters, is AppRoute.CharacterDetail, is AppRoute.CharacterEditor,
-    AppRoute.PromptPreset, AppRoute.CharacterPersona, is AppRoute.CharacterMemory, AppRoute.Memory -> SkeletonSection.MEMORY
-    AppRoute.Settings, AppRoute.AppearanceSettings, AppRoute.ReadingSettings, AppRoute.MainConversationFlowSettings,
+    AppRoute.CharacterPersona, is AppRoute.CharacterMemory, AppRoute.Memory -> SkeletonSection.MEMORY
+    AppRoute.Settings, AppRoute.PromptPreset, AppRoute.AppearanceSettings, AppRoute.ReadingSettings, AppRoute.MainConversationFlowSettings,
     AppRoute.BackgroundImageSettings, AppRoute.ImageGenerationSettings,
     AppRoute.SpeechSettings, AppRoute.SpeechRecognition,
     AppRoute.SpeechSynthesis, AppRoute.SpeechOss, AppRoute.ModelProviders,

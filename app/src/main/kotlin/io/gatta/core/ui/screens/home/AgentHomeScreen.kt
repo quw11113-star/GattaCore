@@ -117,6 +117,7 @@ internal fun AgentHomeScreen(
                                 onAction(AgentHomeAction.PrefillInput(prompt))
                             },
                             replySuggestions = state.replySuggestions,
+                            onDismissSuggestions = { onAction(AgentHomeAction.DismissReplySuggestions) },
                             goalConversationId = conversationKey,
                             onStartGoal = { goalText ->
                                 onAction(AgentHomeAction.StartGoal(goalText))

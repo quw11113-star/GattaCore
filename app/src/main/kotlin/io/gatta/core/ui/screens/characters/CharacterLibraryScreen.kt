@@ -97,15 +97,6 @@ internal fun CharacterLibraryScreen(
                 content = {},
             )
         }
-        item(key = "prompt-preset-entry") {
-            GattaPreferenceGroup {
-                GattaArrowPreference(
-                    title = AppStrings.get(R.string.cls2_004),
-                    summary = AppStrings.get(R.string.cls2_005),
-                    onClick = { onNavigate(AppRoute.PromptPreset) },
-                )
-            }
-        }
         when {
             store.busy && store.characters.isEmpty() -> {
                 item(key = "loading") {

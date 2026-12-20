@@ -61,6 +61,7 @@ internal object AgentHomeActionHandler {
             is AgentHomeAction.OpenConversation -> agentState.selectConversation(action.conversationId)
             AgentHomeAction.AcceptPendingHandoff -> agentState.acceptPendingHandoff()
             AgentHomeAction.ExpandRunTrace -> Unit
+            AgentHomeAction.DismissReplySuggestions -> agentState.dismissCurrentReplySuggestions()
         }
     }
 }

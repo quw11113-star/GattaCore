@@ -9,6 +9,49 @@ import org.json.JSONObject
 internal object ProviderReasoning {
     private const val ANTHROPIC_LARGE_MAX_TOKENS = 65_536
 
+    /**
+     * 为短文本辅助任务（提示词预测、语音纠错）生成安全的轻量推理配置。
+     *
+     * - 有明确 `reasoningCapabilities` 时优先关闭思考，否则取非 DEFAULT 的最低档；
+     * - 缺少能力声明时仅对已知协议家族安全降档，绝不向未知自定义端点塞入非法参数。
+     */
+    fun lightweightConfig(config: AgentModelClient.ModelConfig): AgentModelClient.ModelConfig {
+        val capabilities = config.reasoningCapabilities
+        if (capabilities != null) {
+            val selectable = capabilities.selectableEfforts
+            val effort = if (ReasoningEffort.OFF in selectable) {
+                ReasoningEffort.OFF
+            } else {
+                selectable.filter { it != ReasoningEffort.DEFAULT }.minByOrNull(ReasoningEffort::rank)
+                    ?: ReasoningEffort.DEFAULT
+            }
+            return config.copy(reasoningEffort = effort, thinkingEnabled = effort.enablesReasoning)
+        }
+        val sourceType = sourceType(config)
+        val model = config.model.trim().lowercase()
+        val effort = when {
+            sourceType in setOf(
+                ProviderSourceTypes.DEEPSEEK,
+                ProviderSourceTypes.MIMO,
+                ProviderSourceTypes.OPENROUTER,
+                ProviderSourceTypes.SILICONFLOW,
+            ) -> ReasoningEffort.OFF
+            (sourceType == ProviderSourceTypes.BAILIAN || sourceType == ProviderSourceTypes.MOONSHOT) &&
+                (model.startsWith("qwen3.7-") || model.startsWith("qwen3.8-") ||
+                    model.startsWith("kimi-k2.5") || model.startsWith("kimi-k2.6")) -> ReasoningEffort.OFF
+            sourceType == ProviderSourceTypes.STEPFUN -> ReasoningEffort.LOW
+            (sourceType == ProviderSourceTypes.BAILIAN || sourceType == ProviderSourceTypes.MOONSHOT) &&
+                model.startsWith("kimi-k3") -> ReasoningEffort.LOW
+            sourceType == ProviderSourceTypes.OPENAI &&
+                (model.startsWith("o1") || model.startsWith("o3") || model.startsWith("o4")) -> ReasoningEffort.LOW
+            else -> ReasoningEffort.DEFAULT
+        }
+        return config.copy(
+            reasoningEffort = effort,
+            thinkingEnabled = effort != ReasoningEffort.OFF && effort != ReasoningEffort.DEFAULT,
+        )
+    }
+
     fun applyOpenAiCompatibleRequest(
         request: JSONObject,
         config: AgentModelClient.ModelConfig,

@@ -13,7 +13,12 @@ internal object GeminiInteractionsRequest {
         "background", "agent", "agent_config", "environment", "environment_id", "webhook_config",
     )
 
-    fun build(config: AgentModelClient.ModelConfig, messages: JSONArray, tools: JSONArray): JSONObject {
+    fun build(
+        config: AgentModelClient.ModelConfig,
+        messages: JSONArray,
+        tools: JSONArray,
+        purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
+    ): JSONObject {
         val body = JSONObject()
         if (config.extraBodyJson.isNotBlank()) {
             val extra = JSONObject(config.extraBodyJson)
@@ -57,7 +62,13 @@ internal object GeminiInteractionsRequest {
             }
             generation.put("thinking_level", effort.wireValue)
         }
-        generation.put("thinking_summaries", "auto")
+        if (purpose == ProviderRequestPurpose.SUGGESTIONS) {
+            if (!generation.has("max_output_tokens")) {
+                generation.put("max_output_tokens", 512)
+            }
+        } else {
+            generation.put("thinking_summaries", "auto")
+        }
         body.put("generation_config", generation)
         return body
     }

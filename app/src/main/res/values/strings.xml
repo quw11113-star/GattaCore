@@ -1686,6 +1686,11 @@
   <string name="ui_input_preprocess_summary">Appends a small context block (such as the current time) to the current user message each turn. The system prompt and history stay byte-identical, so prompt caching is not disturbed.</string>
   <string name="ui_input_preprocess_time_title">Inject current time</string>
   <string name="ui_input_preprocess_time_summary">Gives relative times such as just now or yesterday a fixed anchor, so no extra tool call is needed. Skipped in roleplay sessions.</string>
+  <string name="ui_reply_suggestions_title">Follow-up prompt suggestions</string>
+  <string name="ui_reply_suggestions_summary">Predicts up to 3 next prompts after each reply. Tap to send, long-press to edit before sending.</string>
+  <string name="ui_reply_suggestions_dismiss">Dismiss suggestions</string>
+  <string name="settings_prompt_preset_title">Prompt preset studio</string>
+  <string name="settings_prompt_preset_summary">Scene packs, per-model 3-slot adaptation, live model probe, and one-tap apply</string>
 
   <string name="chat_topbar_action_subagent_tasks">Subagent tasks</string>
   <string name="chat_topbar_action_penetration_mode">Penetration mode</string>

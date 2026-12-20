@@ -41,6 +41,7 @@ sealed interface AgentHomeAction {
     data class OpenConversation(val conversationId: String) : AgentHomeAction
     data object AcceptPendingHandoff : AgentHomeAction
     data object ExpandRunTrace : AgentHomeAction
+    data object DismissReplySuggestions : AgentHomeAction
 }
 
 sealed interface PermissionHealthAction {

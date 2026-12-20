@@ -105,7 +105,9 @@ internal object ConversationMarkdownExporter {
             }
         }
 
-        is AgentMessageUi -> content.takeIf { it.isNotBlank() }
+        is AgentMessageUi -> io.gatta.core.agent.model.AssistantReplySanitizer
+            .stripControlMarkers(content)
+            .takeIf { it.isNotBlank() }
             ?.let { "## ${labels.assistant}\n\n$it" }
 
         is ThinkingMessageUi -> content.takeIf { it.isNotBlank() }

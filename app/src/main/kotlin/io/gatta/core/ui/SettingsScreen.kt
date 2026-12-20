@@ -12,7 +12,9 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Dashboard
@@ -434,6 +436,16 @@ private fun SettingsPageContent(
         onClick = { onNavigate(AppRoute.Characters) },
     )
 
+    addArrowEntry(
+        id = "prompt-preset",
+        section = SettingsNavSection.Conversation,
+        title = stringResource(R.string.settings_prompt_preset_title),
+        keywords = "提示词 预设 破甲 模型适配 三槽位 试跑 prompt preset template adaptation",
+        icon = Icons.Rounded.Tune,
+        summary = stringResource(R.string.settings_prompt_preset_summary),
+        onClick = { onNavigate(AppRoute.PromptPreset) },
+    )
+
     addEntry(
         id = "language",
         section = SettingsNavSection.Appearance,
@@ -563,6 +575,16 @@ private fun SettingsPageContent(
         key = Prefs.Keys.AGENT_PREPROCESS_CURRENT_TIME,
         icon = Icons.Rounded.Schedule,
         summary = stringResource(R.string.ui_input_preprocess_time_summary),
+    )
+
+    addSwitchEntry(
+        id = "reply-suggestions",
+        section = SettingsNavSection.Tools,
+        title = stringResource(R.string.ui_reply_suggestions_title),
+        keywords = "提示词预测 推荐追问 建议 suggestion predict follow-up",
+        key = Prefs.Keys.AGENT_REPLY_SUGGESTIONS_ENABLED,
+        icon = Icons.Rounded.AutoAwesome,
+        summary = stringResource(R.string.ui_reply_suggestions_summary),
     )
 
     addArrowEntry(

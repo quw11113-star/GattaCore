@@ -22,6 +22,8 @@ import io.gatta.core.data.model.DEFAULT_BODY_LETTER_SPACING
 import io.gatta.core.data.model.DEFAULT_BODY_LINE_HEIGHT
 import io.gatta.core.data.model.DEFAULT_MESSAGE_MAX_WIDTH
 import io.gatta.core.data.model.DEFAULT_PARAGRAPH_SPACING
+import io.gatta.core.agent.preset.PromptPresetRuntimeStore
+import io.gatta.core.agent.preset.PromptPresetStudioState
 import io.gatta.core.data.model.ImageGenerationSettings
 import io.gatta.core.data.model.EigenFluxSettings
 import io.gatta.core.data.model.PcControlSettings
@@ -47,6 +49,7 @@ internal object SettingsDataStore {
     private val IMAGE_GENERATION_SETTINGS = stringPreferencesKey("image_generation_settings_v1")
     private val PC_CONTROL_SETTINGS = stringPreferencesKey("pc_control_settings_v1")
     private val EIGENFLUX_SETTINGS = stringPreferencesKey("eigenflux_settings_v1")
+    private val PROMPT_PRESET_STUDIO_STATE = stringPreferencesKey("prompt_preset_studio_v1")
     private val speechJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     private inline fun <reified T> jsonPreferenceFlow(
@@ -112,6 +115,17 @@ internal object SettingsDataStore {
     suspend fun imageGenerationSettings(): ImageGenerationSettings = imageGenerationSettingsFlow().first()
     suspend fun setImageGenerationSettings(settings: ImageGenerationSettings) =
         setJsonPreference(IMAGE_GENERATION_SETTINGS, settings)
+
+    fun promptPresetStudioStateFlow(): Flow<PromptPresetStudioState> =
+        jsonPreferenceFlow(PROMPT_PRESET_STUDIO_STATE, ::PromptPresetStudioState)
+
+    suspend fun promptPresetStudioState(): PromptPresetStudioState =
+        promptPresetStudioStateFlow().first().also(PromptPresetRuntimeStore::update)
+
+    suspend fun setPromptPresetStudioState(state: PromptPresetStudioState) {
+        PromptPresetRuntimeStore.update(state)
+        setJsonPreference(PROMPT_PRESET_STUDIO_STATE, state)
+    }
 
     private const val STORE_NAME = "gatta_settings"
 

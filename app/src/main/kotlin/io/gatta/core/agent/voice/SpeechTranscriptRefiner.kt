@@ -7,10 +7,10 @@ import io.gatta.core.agent.model.AssistantBlockKind
 import io.gatta.core.agent.model.AssistantStopReason
 import io.gatta.core.agent.model.ProviderClientFactory
 import io.gatta.core.agent.model.ProviderEvent
+import io.gatta.core.agent.model.ProviderReasoning
 import io.gatta.core.agent.model.ProviderRequest
 import io.gatta.core.agent.model.ProviderRequestPurpose
 import io.gatta.core.agent.runtime.AgentRunController
-import io.gatta.core.data.model.ReasoningEffort
 import io.gatta.core.data.repository.RuntimeConfigRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -67,17 +67,8 @@ internal class SpeechTranscriptRefiner(
     }
 
     /** 纠错只需几十字的短输出，避免沿用用户为对话选择的深度思考拖慢语音提交。 */
-    private fun lightweight(config: AgentModelClient.ModelConfig): AgentModelClient.ModelConfig {
-        val capabilities = config.reasoningCapabilities ?: return config
-        val selectable = capabilities.selectableEfforts
-        val effort = if (ReasoningEffort.OFF in selectable) {
-            ReasoningEffort.OFF
-        } else {
-            selectable.filter { it != ReasoningEffort.DEFAULT }.minByOrNull(ReasoningEffort::rank)
-                ?: ReasoningEffort.DEFAULT
-        }
-        return config.copy(reasoningEffort = effort, thinkingEnabled = effort.enablesReasoning)
-    }
+    private fun lightweight(config: AgentModelClient.ModelConfig): AgentModelClient.ModelConfig =
+        ProviderReasoning.lightweightConfig(config)
 
     internal companion object {
         const val TIMEOUT_MS = 8_000L

@@ -165,6 +165,7 @@ internal fun ChatMessageItem(
                     onRegenerate = { onRegenerateMessage(message.id) },
                     onEdit = { onEditMessage(message.id) },
                     onSelectCandidate = { idx -> onSelectReplyCandidate(message.id, idx) },
+                    onActionClick = onSuggestionClick,
                     modifier = modifier,
                 )
             }

@@ -30,6 +30,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -340,6 +342,7 @@ internal fun InstrumentUnifiedChatDock(
     onCancelMessageEdit: () -> Unit,
     onQuickPrompt: (String) -> Unit = {},
     suggestions: List<String> = emptyList(),
+    onDismissSuggestions: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalInstrumentPalette.current
@@ -419,15 +422,16 @@ internal fun InstrumentUnifiedChatDock(
             enter = fadeIn(tween(180)) + expandVertically(tween(200)),
             exit = fadeOut(tween(120)) + shrinkVertically(tween(160)),
         ) {
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 suggestions.forEach { prompt ->
-                    val chipInteraction = remember { MutableInteractionSource() }
+                    val chipInteraction = remember(prompt) { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
                             .pressScale(chipInteraction)
@@ -435,9 +439,18 @@ internal fun InstrumentUnifiedChatDock(
                                 shape = CircleShape,
                                 elevation = InstrumentElevation.Raised,
                             )
-                            .clickable(interactionSource = chipInteraction, indication = null) {
-                                onQuickPrompt(prompt)
-                            }
+                            .combinedClickable(
+                                interactionSource = chipInteraction,
+                                indication = null,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSubmit(prompt)
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onQuickPrompt(prompt)
+                                },
+                            )
                             .padding(horizontal = 13.dp, vertical = 7.dp),
                     ) {
                         Text(
@@ -447,6 +460,26 @@ internal fun InstrumentUnifiedChatDock(
                             maxLines = 1,
                         )
                     }
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .instrumentSurface(
+                            shape = CircleShape,
+                            elevation = InstrumentElevation.Raised,
+                        )
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDismissSuggestions()
+                        },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.ui_reply_suggestions_dismiss),
+                        tint = palette.textMuted,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
             }
         }

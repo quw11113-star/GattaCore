@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -35,7 +37,10 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.gatta.core.R
 import io.gatta.core.agent.model.AgentFileReferencePromptCodec
+import io.gatta.core.agent.model.AssistantReplySanitizer
 import io.gatta.core.ui.markdown.MarkdownTone
 import io.gatta.core.ui.markdown.StaticMarkdown
 import io.gatta.core.ui.markdown.StreamingMarkdown
@@ -373,6 +379,7 @@ internal fun InstrumentUserEntry(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun InstrumentAgentEntry(
     turnIndex: Int,
@@ -386,6 +393,7 @@ internal fun InstrumentAgentEntry(
     onRegenerate: () -> Unit,
     onEdit: () -> Unit = {},
     onSelectCandidate: (Int) -> Unit = {},
+    onActionClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalInstrumentPalette.current
@@ -393,6 +401,19 @@ internal fun InstrumentAgentEntry(
     val clipboardManager = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
     var copied by remember(message.id) { mutableStateOf(false) }
+
+    val character = LocalRoleplayChat.current
+    val roomSpeaker = remember(message.content) {
+        io.gatta.core.agent.subagent.AgentRoomSpeakerCodec.parseHeader(message.content)
+    }
+    val structured = remember(message.content, message.isStreaming, roomSpeaker != null) {
+        AssistantReplySanitizer.parseStructuredDisplay(
+            raw = message.content,
+            isStreaming = message.isStreaming,
+            stripRoomSpeakerHeader = roomSpeaker != null,
+        )
+    }
+    val displayContent = structured.bodyMarkdown
 
     val keepStreamingMarkdown = remember(message.id) { message.isStreaming }
     DisposableEffect(retainedStreamingState) {
@@ -408,12 +429,12 @@ internal fun InstrumentAgentEntry(
         null
     }
     val completedDocument = (streamingState ?: retainedStreamingState)
-        ?.snapshot?.completedDocumentFor(message.content)
+        ?.snapshot?.completedDocumentFor(displayContent)
     val revealComplete = streamingRevealComplete && !message.isStreaming &&
         (streamingState == null || completedDocument != null)
 
-    LaunchedEffect(retainedStreamingState, revealComplete, message.content) {
-        retainedStreamingState?.revealedContent = message.content.takeIf { revealComplete }
+    LaunchedEffect(retainedStreamingState, revealComplete, displayContent) {
+        retainedStreamingState?.revealedContent = displayContent.takeIf { revealComplete }
     }
     LaunchedEffect(copied) {
         if (copied) {
@@ -438,10 +459,6 @@ internal fun InstrumentAgentEntry(
         }
     }
 
-    val character = LocalRoleplayChat.current
-    val roomSpeaker = remember(message.content) {
-        io.gatta.core.agent.subagent.AgentRoomSpeakerCodec.parseHeader(message.content)
-    }
     val speakerAccent = remember(roomSpeaker, palette.accent, palette.ok) {
         when (roomSpeaker?.slotIndex) {
             1 -> Color(0xFF38BDF8)
@@ -500,8 +517,19 @@ internal fun InstrumentAgentEntry(
         Column(
             modifier = Modifier.fillMaxWidth(),
         ) {
+            structured.sceneTime?.takeIf(String::isNotBlank)?.let { sceneTime ->
+                SceneTimeChip(text = sceneTime, modifier = Modifier.padding(bottom = 8.dp))
+            }
+            structured.preFolds.forEachIndexed { idx, fold ->
+                StructuredFoldCard(
+                    key = "${message.id}-pre-$idx-${fold.kind}",
+                    title = fold.title,
+                    content = fold.content,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
             when {
-                message.content.isBlank() && message.isStreaming -> {
+                displayContent.isBlank() && message.isStreaming -> {
                     InstrumentHairlineSweep(
                         active = true,
                         modifier = Modifier
@@ -509,10 +537,11 @@ internal fun InstrumentAgentEntry(
                             .padding(vertical = 8.dp),
                     )
                 }
+                displayContent.isBlank() -> Unit
                 streamingState != null && !revealComplete -> {
                     StreamingMarkdown(
                         state = streamingState,
-                        content = message.content,
+                        content = displayContent,
                         isStreaming = message.isStreaming,
                         tone = MarkdownTone.Answer,
                         onRevealCompleteChange = { streamingRevealComplete = it },
@@ -522,7 +551,7 @@ internal fun InstrumentAgentEntry(
                 message.renderMarkdown -> {
                     SelectionContainer {
                         StaticMarkdown(
-                            content = message.content,
+                            content = displayContent,
                             tone = MarkdownTone.Answer,
                             parsed = completedDocument,
                             modifier = Modifier.fillMaxWidth(),
@@ -532,10 +561,58 @@ internal fun InstrumentAgentEntry(
                 else -> {
                     SelectionContainer {
                         Text(
-                            text = message.content,
+                            text = displayContent,
                             style = MiuixTheme.textStyles.body1.copy(lineHeight = 24.sp),
                             color = palette.textPrimary,
                         )
+                    }
+                }
+            }
+            structured.postFolds.forEachIndexed { idx, fold ->
+                StructuredFoldCard(
+                    key = "${message.id}-post-$idx-${fold.kind}",
+                    title = fold.title,
+                    content = fold.content,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            if (structured.actions.isNotEmpty() && !message.isStreaming) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    structured.actions.forEach { option ->
+                        val enabled = messageActionsEnabled
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.code)
+                                .border(0.75.dp, palette.lineSubtle, RoundedCornerShape(12.dp))
+                                .clickable(enabled = enabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onActionClick(option.prompt)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = option.badge,
+                                style = MonoMetaStyle.copy(fontSize = 12.sp),
+                                color = palette.accent,
+                            )
+                            Text(
+                                text = option.label,
+                                style = MiuixTheme.textStyles.body2.copy(
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                ),
+                                color = palette.textPrimary,
+                            )
+                        }
                     }
                 }
             }
@@ -545,7 +622,7 @@ internal fun InstrumentAgentEntry(
             }
 
             AnimatedVisibility(
-                visible = showCopyAction && !message.isStreaming && message.content.isNotBlank() && revealComplete,
+                visible = showCopyAction && !message.isStreaming && structured.copyAndSpeakText.isNotBlank() && revealComplete,
                 enter = fadeIn(tween(180, easing = InstrumentMotion.Emphasized)) + expandVertically(tween(180, easing = InstrumentMotion.Emphasized)),
                 exit = fadeOut(tween(120, easing = InstrumentMotion.EmphasizedAccelerate)) + shrinkVertically(tween(120)),
             ) {
@@ -562,12 +639,12 @@ internal fun InstrumentAgentEntry(
                         tint = if (copied) palette.ok else palette.textMuted,
                         onClick = {
                             @Suppress("DEPRECATION")
-                            clipboardManager.setText(AnnotatedString(message.content))
+                            clipboardManager.setText(AnnotatedString(structured.copyAndSpeakText))
                             haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                             copied = true
                         },
                     )
-                    SpeechReadAloudButton(message.id, message.content)
+                    SpeechReadAloudButton(message.id, structured.copyAndSpeakText)
                     if (showMessageActions) {
                         if (message.characterEditable) {
                             InstrumentActionButton(
@@ -630,6 +707,90 @@ internal fun InstrumentAgentEntry(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SceneTimeChip(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalInstrumentPalette.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = modifier
+            .clip(CircleShape)
+            .background(palette.code)
+            .border(0.5.dp, palette.lineSubtle, CircleShape)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Schedule,
+            contentDescription = null,
+            tint = palette.textMuted,
+            modifier = Modifier.size(12.dp),
+        )
+        Text(
+            text = text,
+            style = MonoMetaStyle.copy(fontSize = 10.5.sp, letterSpacing = 0.2.sp),
+            color = palette.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun StructuredFoldCard(
+    key: String,
+    title: String,
+    content: String,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalInstrumentPalette.current
+    var expanded by remember(key) { mutableStateOf(false) }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.code.copy(alpha = 0.65f))
+            .border(0.5.dp, palette.lineSubtle, RoundedCornerShape(10.dp)),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Text(
+                text = title,
+                style = MonoMetaStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                color = palette.textSecondary,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = palette.textMuted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(150)),
+        ) {
+            SelectionContainer {
+                Text(
+                    text = content,
+                    style = MiuixTheme.textStyles.body2.copy(fontSize = 12.5.sp, lineHeight = 19.sp),
+                    color = palette.textSecondary,
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                )
             }
         }
     }

@@ -110,8 +110,9 @@ android {
         // 2026121903：恢复 Miuix Scaffold / MiuixPopupHost（修复服务商删除/重置、添加/编辑/删除模型、同步导入弹窗全失效）+ PC Agent Windows 独占端口绑定防影子监听。
         // 2026121904：修复新对话（conversationId==null）选择「目标闭环」发送时静默回退普通对话的 Bug，新增 StartGoal 动作先建会话再启动长期目标。
         // 2026122001：代码瘦身与重复清理、高危工具授权队列加固、Instrument UI 回归修复、AgentMemoryRepository 原子写盘与正式签名构建。
-    versionCode = 2026122001
-    versionName = "3.11.231"
+        // 2026122002：修复 <!--GOAL_DONE--> 等控制标记外泄并接入结构化回复卡片；推荐追问跨模型优化；清理并隔离提示词预设目录；设置页新增独立提示词预设工作台（三槽位/模型动态适配/健康指标/实测验证）。
+    versionCode = 2026122002
+    versionName = "3.11.232"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。

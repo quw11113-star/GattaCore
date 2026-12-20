@@ -50,7 +50,7 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
             .url(ProviderUrls.anthropicMessagesUrl(config.baseUrl))
             .headers(headers)
             .post(
-                buildRequestJson(config, request.messages, request.effectiveTools)
+                buildRequestJson(config, request.messages, request.effectiveTools, request.purpose)
                     .toString()
                     .toRequestBody(JSON_MEDIA_TYPE)
             )
@@ -84,7 +84,8 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
     private fun buildRequestJson(
         config: AgentModelClient.ModelConfig,
         messages: JSONArray,
-        tools: JSONArray
+        tools: JSONArray,
+        purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
     ): JSONObject {
         val systemParts = mutableListOf<String>()
         val anthropicMessages = JSONArray()
@@ -126,21 +127,36 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
             }
         }
 
+        val skipCacheBreakpoints = purpose == ProviderRequestPurpose.SUGGESTIONS ||
+            purpose == ProviderRequestPurpose.TRANSCRIPT_REFINE
+        val maxTokens = if (purpose == ProviderRequestPurpose.SUGGESTIONS) {
+            if (config.effectiveReasoningEffort.enablesReasoning &&
+                config.reasoningCapabilities?.mandatory == true
+            ) 1_200 else 256
+        } else {
+            defaultMaxTokens(config.model)
+        }
         return JSONObject()
             .put("model", config.model)
-            .put("max_tokens", defaultMaxTokens(config.model))
+            .put("max_tokens", maxTokens)
             .put("stream", true)
             .put("messages", anthropicMessages)
             .also { request ->
                 val system = systemParts.joinToString("\n\n").trim()
                 if (system.isNotBlank()) {
-                    request.put("system", JSONArray().put(cacheBreakpoint(JSONObject().put("type", "text").put("text", system))))
+                    val systemBlock = JSONObject().put("type", "text").put("text", system)
+                    if (!skipCacheBreakpoints) cacheBreakpoint(systemBlock)
+                    request.put("system", JSONArray().put(systemBlock))
                 }
                 convertTools(tools)?.let { converted ->
-                    converted.optJSONObject(converted.length() - 1)?.let(::cacheBreakpoint)
+                    if (!skipCacheBreakpoints) {
+                        converted.optJSONObject(converted.length() - 1)?.let(::cacheBreakpoint)
+                    }
                     request.put("tools", converted)
                 }
-                markConversationBreakpoint(anthropicMessages)
+                if (!skipCacheBreakpoints) {
+                    markConversationBreakpoint(anthropicMessages)
+                }
                 RequestBodyMerge.mergeCustomBody(request, config.customBody)
                 val explicitMaxTokens = request.opt("max_tokens")
                     .takeIf { config.customBody.any { body -> body.key == "max_tokens" } }

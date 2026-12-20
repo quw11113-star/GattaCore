@@ -152,6 +152,7 @@ internal fun AgentChatBody(
     onSuggestionClick: (String) -> Unit,
     onQuickPrompt: (String) -> Unit = {},
     replySuggestions: List<String> = emptyList(),
+    onDismissSuggestions: () -> Unit = {},
     onRunTraceClick: () -> Unit,
     onOpenBrowser: () -> Unit,
     hasEarlierMessages: Boolean = false,
@@ -329,6 +330,7 @@ internal fun AgentChatBody(
             onSelectReplyCandidate = onSelectReplyCandidate,
             onSuggestionClick = onSuggestionClick,
             replySuggestions = replySuggestions,
+            onDismissSuggestions = onDismissSuggestions,
             onQuickPrompt = onQuickPrompt,
             goalConversationId = goalConversationId,
             onStartGoal = onStartGoal,
@@ -393,6 +395,7 @@ private fun AgentChatScaffold(
     onSuggestionClick: (String) -> Unit,
     onQuickPrompt: (String) -> Unit = {},
     replySuggestions: List<String> = emptyList(),
+    onDismissSuggestions: () -> Unit = {},
     onRunTraceClick: () -> Unit,
     onOpenBrowser: () -> Unit,
     currentBrowserMessageId: String?,
@@ -483,6 +486,7 @@ private fun AgentChatScaffold(
                 onCancelMessageEdit = onCancelMessageEdit,
                 onQuickPrompt = onQuickPrompt,
                 replySuggestions = replySuggestions,
+                onDismissSuggestions = onDismissSuggestions,
             goalConversationId = goalConversationId,
             onStartGoal = onStartGoal,
             onAdvanceGoal = onAdvanceGoal,
@@ -1169,6 +1173,7 @@ private fun AgentChatBottomBar(
     onCancelMessageEdit: () -> Unit,
     onQuickPrompt: (String) -> Unit = {},
     replySuggestions: List<String> = emptyList(),
+    onDismissSuggestions: () -> Unit = {},
     // 目标推进：agent 侧自己驱动，界面只显示和查看进度。
     goalConversationId: String? = null,
     onStartGoal: (String) -> Unit = {},
@@ -1227,6 +1232,7 @@ private fun AgentChatBottomBar(
                 onCancelMessageEdit = onCancelMessageEdit,
                 onQuickPrompt = onQuickPrompt,
                 suggestions = replySuggestions,
+                onDismissSuggestions = onDismissSuggestions,
                 modifier = Modifier.fillMaxWidth(),
             )
         }

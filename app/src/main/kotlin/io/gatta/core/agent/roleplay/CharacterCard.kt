@@ -67,6 +67,30 @@ internal data class CharacterCard(val raw: JsonObject) {
         }))
     }
 
+    /** 写入或清除角色卡的深度提示槽位（`extensions.depth_prompt`），保留其余未建模扩展字段。 */
+    fun withDepthPrompt(depthPrompt: CharacterDepthPrompt?): CharacterCard {
+        val updatedExtensions = JsonObject(extensions.toMutableMap().apply {
+            if (depthPrompt == null || depthPrompt.prompt.isBlank()) {
+                remove("depth_prompt")
+            } else {
+                put(
+                    "depth_prompt",
+                    JsonObject(
+                        mapOf(
+                            "prompt" to JsonPrimitive(depthPrompt.prompt),
+                            "depth" to JsonPrimitive(depthPrompt.depth.coerceIn(0, 8)),
+                            "role" to JsonPrimitive(depthPrompt.role.takeIf { it in setOf("system", "user", "assistant") } ?: "system"),
+                        ),
+                    ),
+                )
+            }
+        })
+        val updatedData = JsonObject(data.toMutableMap().apply { put("extensions", updatedExtensions) })
+        return CharacterCard(JsonObject(raw.toMutableMap().apply {
+            if (raw["data"] is JsonObject) put("data", updatedData) else put("extensions", updatedExtensions)
+        }))
+    }
+
     fun worldbookDraft(): CharacterBookDraft = CharacterWorldbookDraftCodec.read(this)
     fun withWorldbook(draft: CharacterBookDraft): CharacterCard = CharacterWorldbookDraftCodec.write(this, draft)
     val depthPrompt: CharacterDepthPrompt?

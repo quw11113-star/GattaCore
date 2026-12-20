@@ -1515,6 +1515,11 @@
   <string name="ui_input_preprocess_summary">每輪在當前使用者訊息後附加一小段上下文（例如目前時間）。系統提示與歷史逐位元組不變，不影響提示語快取。</string>
   <string name="ui_input_preprocess_time_title">注入目前時間</string>
   <string name="ui_input_preprocess_time_summary">給「剛才」「昨天」這類相對時間一個固定基準，不必再單獨取一次時間。角色工作階段不注入。</string>
+  <string name="ui_reply_suggestions_title">提示詞預測（推薦追問）</string>
+  <string name="ui_reply_suggestions_summary">回覆結束後自動預測最多 3 條下一步指令。輕點直接發送，長按填入輸入框修改。</string>
+  <string name="ui_reply_suggestions_dismiss">收起推薦追問</string>
+  <string name="settings_prompt_preset_title">提示詞預設</string>
+  <string name="settings_prompt_preset_summary">場景範本、按模型三槽位動態適配、實測指標與一鍵套用</string>
 
   <string name="chat_topbar_action_subagent_tasks">子代理任務</string>
   <string name="chat_topbar_action_penetration_mode">滲透模式</string>

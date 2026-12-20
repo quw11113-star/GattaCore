@@ -674,10 +674,15 @@ private fun BoxScope.AssistantPanel(
         }
         GattaAssistantSuggestions(
             onSuggestionClick = onSuggestionClick,
+            onSuggestionLongClick = { suggestion ->
+                onInputChange(suggestion)
+                onKeyboard()
+            },
             colors = colors,
             suggestions = state.suggestions.ifEmpty { GattaAssistantDefaultSuggestions },
-            // 首屏给默认文案提示能问什么；回答后改用模型建议，并且必须先有建议才继续占位。
+            // 首屏给默认文案提示能问什么；回答后改用模型建议，且到达后立即浮现。
             visible = !hasMessages || state.suggestions.isNotEmpty(),
+            initialDelayMs = if (hasMessages) 60L else 900L,
         )
         AssistantComposer(
             state = state,

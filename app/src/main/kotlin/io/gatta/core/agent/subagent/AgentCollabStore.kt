@@ -289,4 +289,22 @@ internal object AgentRoomSpeakerCodec {
         val slot = match.groupValues.getOrNull(2)?.toIntOrNull() ?: 0
         return ParsedSpeaker(slotIndex = slot, displayBadge = badge)
     }
+
+    /** 剥离首行 `【实例 N · ...】` / `【主 AI...】` 头标及其后紧跟的空白与单个换行。 */
+    fun stripHeader(content: String): String {
+        val leadingWhitespace = content.indexOfFirst { !it.isWhitespace() }.takeIf { it >= 0 } ?: return content
+        val trimmed = content.substring(leadingWhitespace)
+        val match = HEADER_REGEX.find(trimmed) ?: return content
+        var end = match.range.last + 1
+        while (end < trimmed.length && (trimmed[end] == ' ' || trimmed[end] == '\t')) {
+            end += 1
+        }
+        if (end < trimmed.length && trimmed[end] == '\r') {
+            end += 1
+        }
+        if (end < trimmed.length && trimmed[end] == '\n') {
+            end += 1
+        }
+        return trimmed.substring(end)
+    }
 }

@@ -1,6 +1,7 @@
 package io.gatta.core.ui.app
 
 import android.os.SystemClock
+import io.gatta.core.agent.model.AssistantReplySanitizer
 import io.gatta.core.agent.runtime.AgentEvent
 import io.gatta.core.agent.runtime.AgentTokenUsage
 import io.gatta.core.agent.runtime.SearchSuggestionsBudget
@@ -351,7 +352,7 @@ internal class AgentRunMessageProjector(
         messages.map { message ->
             if (message is AgentMessageUi && isAssistantMessageForRun(message.id, runId)) {
                 message.copy(
-                    content = message.content.trimEnd(),
+                    content = AssistantReplySanitizer.stripControlMarkers(message.content).trimEnd(),
                     isStreaming = false,
                     renderMarkdown = true,
                     elapsedMs = elapsedMs ?: message.elapsedMs,
@@ -371,7 +372,7 @@ internal class AgentRunMessageProjector(
         return messages.map { message ->
             if (message is AgentMessageUi && isAssistantMessageForRound(message.id, runId, round)) {
                 message.copy(
-                    content = message.content.trimEnd(),
+                    content = AssistantReplySanitizer.stripControlMarkers(message.content).trimEnd(),
                     isStreaming = false,
                     renderMarkdown = true,
                 )
@@ -392,7 +393,9 @@ internal class AgentRunMessageProjector(
         return messages.map { message ->
             if (message is AgentMessageUi && message.id == assistantId) {
                 message.copy(
-                    content = replacementContent?.trimEnd() ?: message.content.trimEnd(),
+                    content = AssistantReplySanitizer.stripControlMarkers(
+                        replacementContent ?: message.content,
+                    ).trimEnd(),
                     isStreaming = false,
                     renderMarkdown = true,
                 )
@@ -695,11 +698,12 @@ internal class AgentRunMessageProjector(
             notice: SystemNoticeCode?,
             detail: String? = null,
         ): List<AgentChatMessageUi> {
+            val cleanContent = AssistantReplySanitizer.stripControlMarkers(content).trimEnd()
             val targetIndex = resultTargetIndex(runId, messages)
             if (targetIndex < 0) {
                 val id = resultFallbackId(runId, messages)
                 return messages + if (notice == null) {
-                    AgentMessageUi(id = id, content = content, isStreaming = false, renderMarkdown = true)
+                    AgentMessageUi(id = id, content = cleanContent, isStreaming = false, renderMarkdown = true)
                 } else {
                     SystemNoticeMessageUi(id, notice, detail)
                 }
@@ -711,7 +715,7 @@ internal class AgentRunMessageProjector(
                     messages.count { message -> message is AgentMessageUi && message.id.assistantRound(runId) == it }
                 } ?: 0
                 target.copy(
-                    content = if (sameRoundBlocks <= 1) content else target.content.ifBlank { content },
+                    content = if (sameRoundBlocks <= 1) cleanContent else target.content.ifBlank { cleanContent },
                     isStreaming = false,
                     renderMarkdown = true,
                 )

@@ -1591,6 +1591,11 @@
   <string name="ui_input_preprocess_summary">每轮在当前用户消息后追加一小段上下文（例如当前时间）。系统提示与历史逐字节不变，不影响提示词缓存。</string>
   <string name="ui_input_preprocess_time_title">注入当前时间</string>
   <string name="ui_input_preprocess_time_summary">给「刚才」「昨天」这类相对时间一个固定基准，不必再单独取一次时间。角色会话不注入。</string>
+  <string name="ui_reply_suggestions_title">提示词预测（推荐追问）</string>
+  <string name="ui_reply_suggestions_summary">回复结束后自动预测最多 3 条下一步指令。轻点直接发送，长按填入输入框修改。</string>
+  <string name="ui_reply_suggestions_dismiss">收起推荐追问</string>
+  <string name="settings_prompt_preset_title">提示词预设</string>
+  <string name="settings_prompt_preset_summary">场景模板、按模型三槽位动态适配、实测指标与一键应用</string>
 
   <string name="chat_topbar_action_subagent_tasks">子代理任务</string>
   <string name="chat_topbar_action_penetration_mode">渗透模式</string>

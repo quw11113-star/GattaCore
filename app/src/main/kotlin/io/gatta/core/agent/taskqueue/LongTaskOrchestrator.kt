@@ -289,7 +289,7 @@ internal class LongTaskCoordinator(
         append("1. 若目标范围、偏好或验收标准仍存在明显歧义，先调用 `ask_user_question` 弹卡片一次性问清，不要自己闷头试错。\n")
         append("2. 涉及多阶段或可并行模块时，先调用 `task_plan(action=\"create\", ...)` 建立持久化步骤计划，并将可独立执行的模块并发派给多个 `subagent`，再用 `start_step`/`link_subagent` 绑定 `task_id`。\n")
         append("3. 子智能体会在后台独立执行并在完成或调用 `ask_parent` 时自动向你汇报；若已派完并发子智能体，本轮可直接说明当前派发与进度后结束。\n")
-        append("4. 全部目标完成且核验无误时，在回复末尾输出 `<!--GOAL_DONE-->`。")
+        append("4. 全部目标完成且核验无误时，在最终回复末尾单独另起一行原样输出 `<!--GOAL_DONE-->`（不要加代码块或反引号，也不要解释该标记，客户端会自动识别并隐藏）。")
     }
 
     private fun buildContinuationGoalPrompt(
@@ -311,7 +311,7 @@ internal class LongTaskCoordinator(
             }
             append('\n')
         }
-        append("请推进当前可执行的实质步骤、验收已完成步骤并在全部确认完成后在末尾输出 `<!--GOAL_DONE-->`；若已派发后台子智能体等待回执，请简短说明等待状态后结束本轮。")
+        append("请推进当前可执行的实质步骤、验收已完成步骤并在全部确认完成后在最终回复末尾单独另起一行原样输出 `<!--GOAL_DONE-->`（不要加代码块或反引号，也不要解释该标记，客户端会自动识别并隐藏）；若已派发后台子智能体等待回执，请简短说明等待状态后结束本轮。")
     }
 
     private fun buildSubagentBatchReport(
@@ -359,7 +359,7 @@ internal class LongTaskCoordinator(
         append("- 请调用 `subagent_task_result` 标记并读取完整结果，核验关键产出文件；若关联了 `task_plan` 步骤请同步更新 `complete_step` / `block_step`。\n")
         append("- 若包含【子智能体向主智能体请示】：能根据上下文自己拍板就直接调用 `subagent(resume_task_id=..., prompt=\"...\")` 回复并续跑；确实需要用户决策则先调 `ask_user_question` 弹卡片问用户，拿到答案后再 `resume_task_id` 续跑子智能体。\n")
         if (goalSession != null && goalSession.active) {
-            append("- 若所有目标步骤已完成且验证通过，在最终答复末尾附加 `<!--GOAL_DONE-->`。")
+            append("- 若所有目标步骤已完成且验证通过，在最终回复末尾单独另起一行原样输出 `<!--GOAL_DONE-->`（不要加代码块或反引号，也不要解释该标记，客户端会自动识别并隐藏）。")
         }
     }.trimEnd()
 
@@ -383,7 +383,7 @@ internal class LongTaskCoordinator(
         fun defaultIsGoalDoneReply(raw: String): Boolean {
             val text = raw.trim()
             if (text.isEmpty()) return false
-            if (text.contains("<!--GOAL_DONE-->")) return true
+            if (io.gatta.core.agent.model.AssistantReplySanitizer.containsGoalDone(text)) return true
             val context = io.gatta.core.agent.runtime.AgentAppContext.resolve() ?: return false
             return text.contains(context.getString(R.string.acb_000)) ||
                 text.contains(context.getString(R.string.acb_001)) ||
@@ -439,6 +439,9 @@ internal object LongTaskOrchestrator {
 
     fun isGoalActive(conversationId: String?): Boolean =
         conversationId != null && coordinator.activeGoal(conversationId)?.active == true
+
+    fun activeGoalText(conversationId: String?): String? =
+        conversationId?.let { coordinator.activeGoal(it)?.goalText }?.takeIf(String::isNotBlank)
 
     fun onConversationRunFinished(
         conversationId: String,

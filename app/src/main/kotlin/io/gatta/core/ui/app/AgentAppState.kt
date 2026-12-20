@@ -77,7 +77,9 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import io.gatta.core.agent.model.AssistantReplySanitizer
 import io.gatta.core.agent.voice.GattaAssistantSuggestionGenerator
+import io.gatta.core.agent.voice.SuggestionSurface
 import io.gatta.core.agent.voice.SuggestionTurn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -103,7 +105,7 @@ internal class AgentAppState(
 ) {
     /** 推荐追问生成器：与浮窗同源，失败一律空列表，不阻断主回答。 */
     private val replySuggestionGenerator = GattaAssistantSuggestionGenerator()
-    private var replySuggestionJob: Job? = null
+    private val replySuggestionJobs = mutableMapOf<String, Job>()
     private val appContext = context.applicationContext
     private val runMessageProjector = AgentRunMessageProjector()
     private val runStore = AgentRunStore(scope) { runId, event -> applyRunEvent(runId, event) }
@@ -1114,6 +1116,7 @@ internal class AgentAppState(
     }
 
     private fun deleteSettledConversation(conversationId: String) {
+        replySuggestionJobs.remove(conversationId)?.cancel()
         pendingConversationDeletes.remove(conversationId)
         BrowserSessionRegistry.requestRemove(conversationId)
         val wasSelected = selectedConversationId == conversationId
@@ -1513,6 +1516,7 @@ internal class AgentAppState(
 
     fun beginMessageEdit(messageId: String) {
         if (homeState.isStreaming || homeState.messageEdit != null) return
+        selectedConversationId?.let(::discardReplySuggestions)
         if (homeState.roleplay != null) {
             if (messageId !in homeState.roleplayMessages.links) return
             val content = when (val message = homeState.messages.firstOrNull { it.id == messageId }) {
@@ -1588,6 +1592,7 @@ internal class AgentAppState(
     fun deleteMessageTurn(messageId: String) {
         if (homeState.isStreaming || homeState.messageEdit != null) return
         val conversationId = selectedConversationId ?: return
+        discardReplySuggestions(conversationId)
         if (homeState.roleplay != null && messageId.startsWith("greeting-")) {
             val originalId = homeState.roleplayMessages.links[messageId]?.transcriptMessageId ?: return
             val updated = homeState.copy(
@@ -1635,6 +1640,7 @@ internal class AgentAppState(
     fun regenerateMessage(messageId: String) {
         if (homeState.isStreaming || homeState.messageEdit != null) return
         val conversationId = selectedConversationId ?: return
+        discardReplySuggestions(conversationId)
         if (homeState.roleplay != null) {
             val target = homeState.messages.filterIsInstance<AgentMessageUi>().firstOrNull { it.id == messageId } ?: return
             val prefix = RoleplayConversationReducer.rewriteHistory(homeState, messageId) ?: return
@@ -2206,12 +2212,40 @@ internal class AgentAppState(
             setConversationStreaming(runId, false)
             // 正常结束且有正文时生成推荐追问；失败、中断、空结果都不生成。
             if (result.ok && result.content.isNotBlank() && !runStore.wasStoppedByUser(runId)) {
-                val lastUser = conversationsById[conversationId]?.messages
-                    ?.lastOrNull { it is UserMessageUi } as? UserMessageUi
+                val snapshot = conversationsById[conversationId]
+                val messages = snapshot?.messages.orEmpty()
+                val lastUserIndex = messages.indexOfLast { it is UserMessageUi }
+                val lastUserText = (messages.getOrNull(lastUserIndex) as? UserMessageUi)?.content.orEmpty()
+                val promptForSuggestion = lastUserText
+                    .ifBlank { io.gatta.core.agent.taskqueue.LongTaskOrchestrator.activeGoalText(conversationId).orEmpty() }
+                    .ifBlank {
+                        messages.asReversed()
+                            .firstOrNull { it is UserMessageUi && it.content.isNotBlank() }
+                            ?.let { (it as UserMessageUi).content }
+                            .orEmpty()
+                    }
+                val usedTools = if (lastUserIndex >= 0) {
+                    messages.drop(lastUserIndex + 1)
+                        .filterIsInstance<ToolActivityMessageUi>()
+                        .map { it.toolName }
+                        .distinct()
+                } else {
+                    emptyList()
+                }
+                val recentTurns = collectRecentSuggestionTurns(
+                    if (lastUserIndex > 0) messages.take(lastUserIndex) else emptyList(),
+                )
                 requestReplySuggestions(
                     conversationId = conversationId,
-                    prompt = lastUser?.content.orEmpty(),
-                    reply = result.content,
+                    turn = SuggestionTurn(
+                        prompt = promptForSuggestion,
+                        reply = result.content,
+                        recentTurns = recentTurns,
+                        usedTools = usedTools,
+                        surface = SuggestionSurface.CHAT,
+                        roleplay = snapshot?.roleplay != null,
+                    ),
+                    modelId = snapshot?.effectiveModelId,
                 )
             }
             runStore.remove(runId)
@@ -2427,27 +2461,35 @@ internal class AgentAppState(
      * 回答结束后按本轮对话生成三条推荐追问。
      *
      * 生成是可选增强：失败、超时、未配置模型都静默保持空列表，界面不显示 chip，
-     * 不回退旧的三句硬编码。新一轮开始时由 discardReplySuggestions() 清空并取消。
+     * 不回退旧的三句硬编码。新一轮开始或消息修订时由 discardReplySuggestions() 清空并取消。
      */
-    private fun requestReplySuggestions(conversationId: String, prompt: String, reply: String) {
-        if (prompt.isBlank() || reply.isBlank()) return
-        replySuggestionJob?.cancel()
-        replySuggestionJob = scope.launch {
-            val items = replySuggestionGenerator.generate(SuggestionTurn(prompt, reply))
-            if (items.isEmpty()) return@launch
-            val current = conversationsById[conversationId] ?: return@launch
-            if (current.isStreaming) return@launch
-            updateConversation(
-                conversationId,
-                current.copy(replySuggestions = items),
-                updateTimestamp = false,
-            )
+    private fun requestReplySuggestions(
+        conversationId: String,
+        turn: SuggestionTurn,
+        modelId: String?,
+    ) {
+        if (!Prefs.isEnabled(Prefs.Keys.AGENT_REPLY_SUGGESTIONS_ENABLED)) return
+        if (turn.reply.isBlank()) return
+        replySuggestionJobs.remove(conversationId)?.cancel()
+        replySuggestionJobs[conversationId] = scope.launch {
+            try {
+                val items = replySuggestionGenerator.generate(turn, modelId = modelId)
+                if (items.isEmpty()) return@launch
+                val current = conversationsById[conversationId] ?: return@launch
+                if (current.isStreaming) return@launch
+                updateConversation(
+                    conversationId,
+                    current.copy(replySuggestions = items),
+                    updateTimestamp = false,
+                )
+            } finally {
+                replySuggestionJobs.remove(conversationId)
+            }
         }
     }
 
     private fun discardReplySuggestions(conversationId: String) {
-        replySuggestionJob?.cancel()
-        replySuggestionJob = null
+        replySuggestionJobs.remove(conversationId)?.cancel()
         val current = conversationsById[conversationId] ?: return
         if (current.replySuggestions.isEmpty()) return
         updateConversation(
@@ -2455,6 +2497,44 @@ internal class AgentAppState(
             current.copy(replySuggestions = emptyList()),
             updateTimestamp = false,
         )
+    }
+
+    fun dismissCurrentReplySuggestions() {
+        selectedConversationId?.let(::discardReplySuggestions)
+    }
+
+    private fun collectRecentSuggestionTurns(
+        messages: List<AgentChatMessageUi>,
+    ): List<Pair<String, String>> {
+        val pairs = mutableListOf<Pair<String, String>>()
+        var pendingUser: String? = null
+        val assistantBuf = StringBuilder()
+        fun flush() {
+            val u = pendingUser
+            val a = assistantBuf.toString().trim()
+            if (u != null && (u.isNotBlank() || a.isNotBlank())) {
+                pairs += u to a
+            }
+            pendingUser = null
+            assistantBuf.clear()
+        }
+        for (message in messages) {
+            when (message) {
+                is UserMessageUi -> {
+                    flush()
+                    if (message.content.isNotBlank()) pendingUser = message.content
+                }
+                is AgentMessageUi -> {
+                    if (pendingUser != null && message.content.isNotBlank()) {
+                        if (assistantBuf.isNotEmpty()) assistantBuf.append('\n')
+                        assistantBuf.append(message.content)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        flush()
+        return pairs.takeLast(2)
     }
 
     private fun conversationIdForRun(runId: String): String? = runStore.conversationId(runId)
@@ -2480,9 +2560,11 @@ internal class AgentAppState(
                                     references = parsed.references,
                                 )
                             }
-                        is AgentMessageUi -> lastMessage.content.ifBlank {
-                            appContext.getString(R.string.conversation_preview_reasoning)
-                        }
+                        is AgentMessageUi -> AssistantReplySanitizer
+                            .stripControlMarkers(lastMessage.content)
+                            .ifBlank {
+                                appContext.getString(R.string.conversation_preview_reasoning)
+                            }
                         is SystemNoticeMessageUi -> noticeText(lastMessage.code)
                         is ThinkingMessageUi -> appContext.getString(R.string.conversation_preview_reasoning)
                         is ToolActivityMessageUi -> appContext.getString(

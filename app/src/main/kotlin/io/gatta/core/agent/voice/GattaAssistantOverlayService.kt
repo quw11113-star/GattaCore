@@ -550,7 +550,10 @@ internal class GattaAssistantOverlayService : Service(), LifecycleOwner, SavedSt
                     getSystemService(PowerManager::class.java).isInteractive &&
                     speechConfig?.autoSpeak == true && speechConfig.tts != TtsProvider.NONE) {
                     val messageId = uiState.messages.filterIsInstance<AgentMessageUi>().lastOrNull()?.id ?: runId
-                    playback.speak(messageId, result.content, settings = speechConfig)
+                    val speakText = io.gatta.core.agent.model.AssistantReplySanitizer.stripControlMarkers(result.content)
+                    if (speakText.isNotBlank()) {
+                        playback.speak(messageId, speakText, settings = speechConfig)
+                    }
                 }
                 if (!hiddenForForegroundOperation) {
                     updateSoftInput(visible = false)
@@ -575,12 +578,20 @@ internal class GattaAssistantOverlayService : Service(), LifecycleOwner, SavedSt
      */
     private fun requestSuggestions(runId: String, prompt: String, reply: String, generation: Long) {
         discardSuggestions()
-        if (reply.isBlank()) return
+        if (!io.gatta.core.config.Prefs.isEnabled(io.gatta.core.config.Prefs.Keys.AGENT_REPLY_SUGGESTIONS_ENABLED)) return
+        val cleanReply = io.gatta.core.agent.model.AssistantReplySanitizer.stripControlMarkers(reply)
+        if (cleanReply.isBlank()) return
         suggestionJob = scope.launch {
-            val items = suggestionGenerator.generate(SuggestionTurn(prompt, reply))
+            val items = suggestionGenerator.generate(
+                SuggestionTurn(
+                    prompt = prompt,
+                    reply = cleanReply,
+                    surface = SuggestionSurface.VOICE_OVERLAY,
+                ),
+            )
             withContext(Dispatchers.Main.immediate) {
                 if (generation != entryGeneration) return@withContext
-                if (activeRunId == runId) return@withContext
+                if (activeRunId != null) return@withContext
                 if (items.isEmpty()) return@withContext
                 uiState = uiState.copy(suggestions = items)
             }

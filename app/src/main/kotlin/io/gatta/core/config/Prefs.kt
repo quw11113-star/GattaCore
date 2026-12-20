@@ -66,6 +66,8 @@ internal object Prefs {
         const val AGENT_PREPROCESS_ENABLED = "agent_preprocess_enabled"
         /** 把设备本地时间注入本轮用户消息（角色会话自动让路）。 */
         const val AGENT_PREPROCESS_CURRENT_TIME = "agent_preprocess_current_time"
+        /** 回复完成后自动生成推荐追问建议（提示词预测）。 */
+        const val AGENT_REPLY_SUGGESTIONS_ENABLED = "agent_reply_suggestions_enabled"
 
         /** 全部布尔开关及其默认值。 */
         val BOOLEAN_DEFAULTS: Map<String, Boolean> = mapOf(
@@ -92,6 +94,7 @@ internal object Prefs {
             AGENT_ONION_TOOLS to true,
             AGENT_PREPROCESS_ENABLED to true,
             AGENT_PREPROCESS_CURRENT_TIME to true,
+            AGENT_REPLY_SUGGESTIONS_ENABLED to true,
         )
 
         /** 由 Gatta Runtime 最终裁决、不要求 Xposed 框架在线的开关。 */
@@ -110,6 +113,7 @@ internal object Prefs {
             AGENT_ONION_TOOLS,
             AGENT_PREPROCESS_ENABLED,
             AGENT_PREPROCESS_CURRENT_TIME,
+            AGENT_REPLY_SUGGESTIONS_ENABLED,
         )
     }
 
