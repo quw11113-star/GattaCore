@@ -56,3 +56,18 @@ Gatta Core 电脑端控制服务（PC Agent v1.06）—— 使用说明
   - M3 Windows ConPTY 真实交互终端、/bg_wait 增量游标流式等待、DPI 缩放 JPEG 截屏与剪贴板恢复
   - M4 强类型 PC 编程工具、act_outline 符号大纲、act_verify 结构化报错诊断（已修复多层 Traceback 配对）
   - 安装向导自动检测已有安装并原地覆盖升级（保留 Token 与工作目录）
+
+
+八、开机自启与监听地址窗口（2026-12-20 增补）
+------------------------------------------------------------
+   - autostart_pc_agent.ps1      自启脚本：端口 8765 未监听则启动服务（优先 pythonw+pc_agent.py，其次 pc_agent.exe），
+                                 等端口就绪后弹出地址窗口；已监听则只弹窗口不重复启动。日志：logs\autostart.log
+   - show_pc_agent_endpoint.ps1  监听地址窗口（WinForms 置顶小窗）：列出本机所有 IP 对应的 http://IP:8765，
+                                 每条带「复制」按钮，可显示/隐藏并复制 Token，每 3 秒自动刷新（热点换网后 IP 会跟着更新）
+   - show_pc_agent_endpoint.bat  随时双击打开地址窗口（单实例，已开着不会再开第二个）
+   - start_pc_agent.bat（含桌面） 现在也走 autostart_pc_agent.ps1：服务已在跑时只弹地址窗口，不会撞端口
+   - 自启入口：
+       * 计划任务 GattaCore-PCAgent-Elevated（最高权限，登录触发）-> pythonw pc_agent.py，启动后自己也会弹地址窗口
+       * HKCU Run「GattaCorePCAgent」-> autostart_pc_agent.ps1（延迟 8 秒，给计划任务让路；任务没起来时由它补启动）
+       * 已删除失效的 Run 项：PCAgentService（E:\claude\agent\pc_autostart.bat 不存在）、TTSService
+   - 服务启动记录写入 logs\audit.log（event: startup，含当时全部 IP）

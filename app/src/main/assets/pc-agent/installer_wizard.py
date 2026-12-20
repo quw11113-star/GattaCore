@@ -28,7 +28,15 @@ from typing import Any
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 DESKTOP_SHORTCUT_NAME = "启动 Gatta Core PC Agent.bat"
-AGENT_FILES = ("pc_agent.py", "act_layer.py", "pty_layer.py")
+AGENT_FILES = (
+    "pc_agent.py",
+    "act_layer.py",
+    "pty_layer.py",
+    "autostart_pc_agent.ps1",
+    "show_pc_agent_endpoint.ps1",
+    "show_pc_agent_endpoint.bat",
+    "README.txt",
+)
 REG_KEY_PATH = r"Software\GattaCore\PCAgent"
 REG_VALUE_INSTALL_DIR = "InstallDir"
 
@@ -408,6 +416,10 @@ def _build_launcher_bat(target: Path, launch_line: str) -> str:
         "@echo off\n"
         "chcp 65001 >nul\n"
         f'cd /d "{target}"\n'
+        'if exist "%~dp0autostart_pc_agent.ps1" (\n'
+        '  powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0autostart_pc_agent.ps1" -DelaySeconds 0\n'
+        '  exit /b 0\n'
+        ')\n'
         f"{launch_line}\n"
         "pause\n"
     )
@@ -465,6 +477,23 @@ def perform_install(
 
     launcher_bat = resolved_target / "start_pc_agent.bat"
     launcher_bat.write_text(_build_launcher_bat(resolved_target, launch_line), encoding="utf-8")
+
+    # 登录自启：指向 autostart_pc_agent.ps1（幂等：端口已监听则只弹地址窗口）
+    try:
+        import winreg
+
+        autostart_ps1 = resolved_target / "autostart_pc_agent.ps1"
+        if autostart_ps1.exists():
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as run_key:
+                winreg.SetValueEx(
+                    run_key,
+                    "GattaCorePCAgent",
+                    0,
+                    winreg.REG_SZ,
+                    f'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{autostart_ps1}"',
+                )
+    except Exception:
+        pass
 
     if create_shortcut:
         desk = desktop_dir if desktop_dir is not None else get_default_desktop_dir()

@@ -1295,11 +1295,40 @@ def _prune_old_screenshots(keep_days: int = 7) -> None:
         pass
 
 
+def _show_endpoint_window() -> None:
+    """无控制台启动（pythonw）时看不到监听地址，弹一个地址小窗方便手机填地址。
+    可用环境变量 GB_PC_NO_ENDPOINT_WINDOW=1 关闭。"""
+    if os.environ.get("GB_PC_NO_ENDPOINT_WINDOW", "").strip():
+        return
+    script = BASE_DIR / "show_pc_agent_endpoint.ps1"
+    if not script.exists():
+        return
+    try:
+        subprocess.Popen(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                str(script),
+            ],
+            cwd=str(BASE_DIR),
+            creationflags=CREATE_NO_WINDOW,
+            close_fds=True,
+        )
+    except Exception:
+        pass
+
+
 def main() -> None:
     _prune_old_screenshots()
     port = int(CONFIG.get("port", 8765))
     host = str(CONFIG.get("host") or "0.0.0.0").strip() or "0.0.0.0"
     ips = get_local_ips()
+    _audit("startup", ips=",".join(ips), host=host, port=port)
     print("=" * 56)
     print(f"Gatta Core PC Agent {VERSION} 已启动")
     print(f"本机局域网 IP : {', '.join(ips)}")
@@ -1333,6 +1362,7 @@ def main() -> None:
             flush=True,
         )
         raise SystemExit(1) from exc
+    _show_endpoint_window()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
