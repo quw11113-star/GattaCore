@@ -31,6 +31,19 @@ internal abstract class SubagentTaskDao {
     @Query("SELECT * FROM subagent_tasks WHERE parent_conversation_key = :conversationKey ORDER BY created_at DESC, id DESC LIMIT :limit")
     abstract suspend fun recentForConversation(conversationKey: String, limit: Int): List<SubagentTaskEntity>
 
+    /** 会话自动接力：把仍可交付（未终态或终态未读）的子任务改挂到新会话。 */
+    @Query(
+        "UPDATE subagent_tasks SET parent_conversation_key = :toConversationKey, updated_at = :now " +
+            "WHERE parent_conversation_key = :fromConversationKey AND (" +
+            "status IN ('queued', 'running') OR (" +
+            "status IN ('completed', 'failed', 'timed_out', 'interrupted', 'cancelled') AND result_read = 0))",
+    )
+    abstract suspend fun rebindActionableConversation(
+        fromConversationKey: String,
+        toConversationKey: String,
+        now: Long,
+    ): Int
+
     /** Atomic claim: competing workers cannot both move the same queued task to running. */
     @Query("UPDATE subagent_tasks SET status = 'running', current_action = :action, started_at = :now, updated_at = :now WHERE id = :taskId AND status = 'queued'")
     abstract suspend fun claimQueued(taskId: String, now: Long, action: String = "正在启动…"): Int

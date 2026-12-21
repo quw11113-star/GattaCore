@@ -2347,7 +2347,40 @@ internal class AgentAppState(
         conversationPaneState = conversationPaneState.copy(selectedConversationId = childId, searchQuery = "")
         refreshConversationSummaries()
         persistConversations()
-        dispatchHiddenGoalOrReportTurn(childId, brief.toContinuationPrompt())
+        val continuationPrompt = brief.toContinuationPrompt()
+        val inheritedGoal = io.gatta.core.agent.taskqueue.LongTaskOrchestrator
+            .migrateGoalForHandoff(parentId, childId)
+        if (inheritedGoal == null) {
+            dispatchHiddenGoalOrReportTurn(childId, continuationPrompt)
+            return
+        }
+        scope.launch {
+            val planRepo = io.gatta.core.agent.taskqueue.TaskMemoryQueueRepository.from(appContext)
+            val plan = try {
+                planRepo.moveActivePlanConversation(parentId, childId)
+                planRepo.activePlanForConversation(childId)
+            } catch (failure: Throwable) {
+                AndroidAgentLogger.warnThrottled("handoff_plan_migrate_failed") {
+                    "会话接力迁移计划失败: type=${failure.safeLogType()}"
+                }
+                null
+            }
+            try {
+                io.gatta.core.agent.subagent.SubagentTaskRuntime.repository(appContext)
+                    .rebindActionableConversation(parentId, childId)
+            } catch (failure: Throwable) {
+                AndroidAgentLogger.warnThrottled("handoff_subagent_rebind_failed") {
+                    "会话接力改挂子任务失败: type=${failure.safeLogType()}"
+                }
+            }
+            val prompt = io.gatta.core.agent.taskqueue.LongTaskOrchestrator.buildGoalHandoffContinuationPrompt(
+                goalText = inheritedGoal.goalText,
+                round = inheritedGoal.round,
+                continuationPrompt = continuationPrompt,
+                plan = plan,
+            )
+            dispatchHiddenGoalOrReportTurn(childId, prompt)
+        }
     }
 
     private fun updateRunTrace(

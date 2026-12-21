@@ -42,6 +42,15 @@ internal class SubagentTaskRepository(
             dao.recentForConversation(conversationKey, limit.coerceIn(1, 50)).map { it.toRecord() }
         }
 
+    /** 会话自动接力：把仍在跑或尚未读取结果的子任务改挂到接力后的新会话，结果回报不再落回旧会话。 */
+    suspend fun rebindActionableConversation(fromConversationKey: String, toConversationKey: String): Int =
+        withContext(Dispatchers.IO) {
+            val from = fromConversationKey.trim()
+            val to = toConversationKey.trim()
+            if (from.isBlank() || to.isBlank() || from == to) return@withContext 0
+            dao.rebindActionableConversation(from, to, clock())
+        }
+
     /** Scope result reads to the calling conversation; never return another chat's task by ID. */
     suspend fun readResultForConversation(conversationKey: String, taskId: String): SubagentTaskRecord? =
         withContext(Dispatchers.IO) {

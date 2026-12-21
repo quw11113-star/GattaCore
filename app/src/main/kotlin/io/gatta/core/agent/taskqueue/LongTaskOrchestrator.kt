@@ -70,6 +70,8 @@ internal class LongTaskCoordinator(
     @Volatile
     private var bridge: ConversationDispatchBridge? = null
     private val goals = ConcurrentHashMap<String, ActiveGoalSession>()
+    /** 会话接力后的旧→新会话映射：旧会话里仍在跑的子智能体终态按别名改投到接力会话。 */
+    private val handoffEventAliases = ConcurrentHashMap<String, String>()
     private val pendingAdvanceJobs = ConcurrentHashMap<String, Job>()
     private val pendingBatchLock = Any()
     private val pendingCompletionBatches = mutableMapOf<String, MutableList<SubagentTerminalEvent>>()
@@ -94,6 +96,51 @@ internal class LongTaskCoordinator(
     }
 
     fun activeGoal(conversationId: String): ActiveGoalSession? = goals[conversationId]
+
+    /**
+     * 会话自动接力（handoff）：源会话处于目标模式时，把目标闭环改挂到新会话。
+     * 普通对话（没有活跃目标）返回 null，新会话保持对话模式。
+     * 迁移成功后新会话立刻进入目标模式：免 0.6s 放行门控、轮次续接、后续换会话时继续跟随。
+     */
+    fun migrateGoalForHandoff(fromConversationId: String, toConversationId: String): ActiveGoalSession? {
+        if (fromConversationId.isBlank() || toConversationId.isBlank()) return null
+        if (fromConversationId == toConversationId) return null
+        val previous = goals.remove(fromConversationId) ?: return null
+        if (!previous.active) {
+            goals[fromConversationId] = previous
+            return null
+        }
+        pendingAdvanceJobs.remove(fromConversationId)?.cancel()
+        onGoalActiveChanged(fromConversationId, false)
+        bridge?.syncGoalUiState(fromConversationId, previous.goalText, false, previous.round, "")
+        val moved = previous.copy(
+            conversationId = toConversationId,
+            waitingForSubagents = false,
+            statusText = "已接手会话接力 · 继续第 ${previous.round} 轮",
+        )
+        goals[toConversationId] = moved
+        handoffEventAliases[fromConversationId] = toConversationId
+        onGoalActiveChanged(toConversationId, true)
+        syncLease()
+        bridge?.syncGoalUiState(toConversationId, moved.goalText, true, moved.round, moved.statusText)
+        return moved
+    }
+
+    /** 会话接力后的目标模式首轮提示：保留交接单内容，同时让新会话续跑目标闭环。 */
+    fun buildGoalHandoffContinuationPrompt(
+        goalText: String,
+        round: Int,
+        continuationPrompt: String,
+        plan: TaskPlanRecord?,
+    ): String = buildString {
+        append("【目标】").append(goalText.trim()).append("\n\n")
+        append("这是长任务自动推进第 ").append(round.coerceAtLeast(1)).append(" 轮（会话接力后自动继承目标模式）。\n\n")
+        append(continuationPrompt.trim()).append("\n\n")
+        if (plan != null) {
+            append(TaskPlanTools.buildPromptSnapshot(plan)).append("\n\n")
+        }
+        append("请继续按目标闭环推进；若所有目标步骤已完成且验证通过，在最终回复末尾原样输出 `<!--GOAL_DONE-->`；若已派发后台子智能体等待回执，请简短说明等待状态后结束本轮。")
+    }.trimEnd()
 
     fun startGoal(conversationId: String, goalText: String) {
         val cleanGoal = goalText.trim()
@@ -213,20 +260,33 @@ internal class LongTaskCoordinator(
     }
 
     fun onSubagentTerminalEvent(event: SubagentTerminalEvent) {
-        if (event.conversationKey.isBlank()) return
+        val targetKey = resolveHandoffEventConversation(event.conversationKey)
+        val normalized = if (targetKey == event.conversationKey) event else event.copy(conversationKey = targetKey)
+        if (normalized.conversationKey.isBlank()) return
         synchronized(pendingBatchLock) {
-            pendingCompletionBatches.getOrPut(event.conversationKey) { mutableListOf() }.add(event)
+            pendingCompletionBatches.getOrPut(normalized.conversationKey) { mutableListOf() }.add(normalized)
         }
-        pendingBatchJobs.remove(event.conversationKey)?.cancel()
-        pendingBatchJobs[event.conversationKey] = scope.launch {
+        pendingBatchJobs.remove(normalized.conversationKey)?.cancel()
+        pendingBatchJobs[normalized.conversationKey] = scope.launch {
             if (completionBatchDebounceMs > 0L) delay(completionBatchDebounceMs)
             val batch = synchronized(pendingBatchLock) {
-                pendingCompletionBatches.remove(event.conversationKey)?.toList().orEmpty()
+                pendingCompletionBatches.remove(normalized.conversationKey)?.toList().orEmpty()
             }
             if (batch.isNotEmpty()) {
-                deliverSubagentBatch(event.conversationKey, batch)
+                deliverSubagentBatch(normalized.conversationKey, batch)
             }
         }
+    }
+
+    /** 旧会话已把目标闭环交接给新会话时，把旧会话仍在途的子智能体回报改投到新会话。 */
+    private fun resolveHandoffEventConversation(conversationKey: String): String {
+        var current = conversationKey
+        repeat(8) {
+            val next = handoffEventAliases[current] ?: return current
+            if (next == current || next.isBlank()) return current
+            current = next
+        }
+        return current
     }
 
     private suspend fun deliverSubagentBatch(
@@ -430,6 +490,25 @@ internal object LongTaskOrchestrator {
     fun detachBridge(bridge: ConversationDispatchBridge) = coordinator.detachBridge(bridge)
 
     fun startGoal(conversationId: String, goalText: String) = coordinator.startGoal(conversationId, goalText)
+
+    /** 会话自动接力：源会话是目标模式时，把目标闭环迁到新会话；返回迁移后的目标会话状态，普通对话返回 null。 */
+    fun migrateGoalForHandoff(
+        fromConversationId: String,
+        toConversationId: String,
+    ): LongTaskCoordinator.ActiveGoalSession? =
+        coordinator.migrateGoalForHandoff(fromConversationId, toConversationId)
+
+    fun buildGoalHandoffContinuationPrompt(
+        goalText: String,
+        round: Int,
+        continuationPrompt: String,
+        plan: TaskPlanRecord?,
+    ): String = coordinator.buildGoalHandoffContinuationPrompt(
+        goalText = goalText,
+        round = round,
+        continuationPrompt = continuationPrompt,
+        plan = plan,
+    )
 
     fun stopGoal(conversationId: String, cancelPlan: Boolean = false) =
         coordinator.stopGoal(conversationId, cancelPlan)

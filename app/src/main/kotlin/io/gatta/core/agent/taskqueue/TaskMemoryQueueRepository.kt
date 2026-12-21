@@ -262,6 +262,24 @@ internal class TaskMemoryQueueRepository(
         }
     }
 
+    /** 会话自动接力：把进行中的计划整条改挂到新会话，保留步骤进度与子智能体绑定。 */
+    suspend fun moveActivePlanConversation(fromConversationKey: String, toConversationKey: String): Int =
+        withContext(Dispatchers.IO) {
+            val from = fromConversationKey.trim()
+            val to = toConversationKey.trim()
+            if (from.isBlank() || to.isBlank() || from == to) return@withContext 0
+            database.withTransaction {
+                val plans = dao.activePlansForConversation(from)
+                if (plans.isEmpty()) return@withTransaction 0
+                val now = clock()
+                var moved = 0
+                plans.forEach { plan ->
+                    moved += dao.updatePlan(plan.copy(conversationKey = to, updatedAt = now))
+                }
+                moved
+            }
+        }
+
     fun observeActivePlanForConversation(conversationKey: String): Flow<TaskPlanRecord?> =
         dao.observeActivePlanForConversation(conversationKey.trim())
             .map { plan -> plan?.let { p -> p.toRecord(dao.steps(p.id).map { it.toRecord() }) } }
