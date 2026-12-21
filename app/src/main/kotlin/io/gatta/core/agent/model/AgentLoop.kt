@@ -47,6 +47,8 @@ internal class AgentLoop(
     },
     private val handoffCapture: io.gatta.core.agent.handoff.SessionHandoffCapture? = null,
     private val healthMonitor: ContextHealthMonitor? = null,
+    private val initialLane: ExecutionLane = ExecutionLane.STANDARD,
+    private val pinnedState: PinnedWorkingState = PinnedWorkingState(),
 ) {
     data class Result(
         val content: String,
@@ -80,6 +82,7 @@ internal class AgentLoop(
         config, messages, systemCount, operationId, provider, runController,
         { sensitiveToolCallIds }, onEvent, onContextSnapshot, { transcript.length() },
         roleplay = roleplayContext != null,
+        pinnedState = pinnedState,
     )
     private var supplementIndex = initialSupplementIndex
 
@@ -147,6 +150,9 @@ internal class AgentLoop(
         var precedingTools: JSONArray? = null
         var previousBaseTools: JSONArray? = null
         var previousProjectedTools: JSONArray? = null
+        var activeLane = initialLane
+        var previousLane: ExecutionLane? = null
+        val editedFilesInRun = linkedSetOf<String>()
         var schemaTokens = 0
         // 格式自愈：整个 run 内累计计数，不按轮次重置，避免每轮都重试导致请求量失控。
         var formatRetry = 0
@@ -183,11 +189,15 @@ internal class AgentLoop(
                 JSONArray()
             }
             precedingTools = baseTools
-            val roundTools = if (baseTools === previousBaseTools) {
+            val roundTools = if (baseTools === previousBaseTools && activeLane == previousLane) {
                 checkNotNull(previousProjectedTools)
             } else {
-                val projected = if (purpose.allowsTools && config.toolResultPagingCap != 0) resultPages.withSchema(baseTools) else baseTools
+                val laneScopedTools = if (purpose.allowsTools && activeLane == ExecutionLane.FAST) {
+                    AgentExecutionLaneRouter.filterToolsForFastLane(baseTools)
+                } else baseTools
+                val projected = if (purpose.allowsTools && config.toolResultPagingCap != 0) resultPages.withSchema(laneScopedTools) else laneScopedTools
                 previousBaseTools = baseTools
+                previousLane = activeLane
                 previousProjectedTools = projected
                 schemaTokens = AgentContextBudget.estimateText(projected.toString())
                 availableToolNames = (0 until projected.length()).mapNotNullTo(mutableSetOf()) { index ->
@@ -198,7 +208,7 @@ internal class AgentLoop(
             publishTranscript()
             // 纠正提示只挂在本次请求上：必须复制数组，不能往 messages 本身追加，否则会污染持久历史。
             // 溢出补救会改写 messages，所以请求体要能按当时的 messages 重新生成。
-            fun buildRequestMessages(): JSONArray {
+            fun buildRequestMessages(includeHealthHint: Boolean = true): JSONArray {
                 val projectedMessages = AssistantScreenContextProjection.project(
                     roleplayContext?.projectMessages(messages) ?: messages,
                 )
@@ -208,7 +218,7 @@ internal class AgentLoop(
                 val stageHint = stage?.takeIf {
                     it.batches >= 4 && (round - it.round > 1 || it.batches % 4 == 0)
                 }?.display()
-                val healthHint = if (config.limitedTools || signedResponsePending || !purpose.allowsTools) null else {
+                val healthHint = if (!includeHealthHint || config.limitedTools || signedResponsePending || !purpose.allowsTools) null else {
                     healthMonitor?.evaluateHint(round, AgentContextBudget.estimate(projectedMessages, systemCount))
                 }
                 val tailHint = if (config.limitedTools || signedResponsePending) null else listOfNotNull(
@@ -232,9 +242,11 @@ internal class AgentLoop(
                     AgentLoopPromptProjection.stripSystemMessagesForLimitedTools(raw)
                 }
             }
-            var requestMessages = buildRequestMessages()
-            if (purpose.allowsTools && context.compact(schemaTokens = schemaTokens, requestMessages = requestMessages)) {
-                requestMessages = buildRequestMessages()
+            var requestMessages = buildRequestMessages(includeHealthHint = false)
+            val compactedThisRound = purpose.allowsTools &&
+                context.compact(schemaTokens = schemaTokens, requestMessages = requestMessages)
+            if (compactedThisRound || healthMonitor != null) {
+                requestMessages = buildRequestMessages(includeHealthHint = true)
             }
             var hostedToolStarted = false
             var overflowRecovered = false
@@ -289,18 +301,18 @@ internal class AgentLoop(
                     if (!recoverable) throw failure
                     overflowRecovered = true
                     overflowRecorded = true
-                    context.recordOverflow()
+                    context.recordOverflow(schemaTokens)
                     if (!context.compactAfterOverflow()) throw failure
                     overflowRecorded = false
                     accumulatedReasoning.setLength(reasoningLengthBeforeRound)
-                    requestMessages = buildRequestMessages()
+                    requestMessages = buildRequestMessages(includeHealthHint = false)
                     roundInputTokens = null
                     runAttempt()
                 }
             } catch (failure: AgentModelFailure) {
                 // 服务端拒绝的是一次真实超窗请求：把实测体积记下来，同模型下次提前压缩。
                 if (failure.code == AgentModelFailure.CONTEXT_OVERFLOW && !overflowRecorded) {
-                    context.recordOverflow()
+                    context.recordOverflow(schemaTokens)
                 }
                 throw failure
             } finally {
@@ -373,11 +385,23 @@ internal class AgentLoop(
                 outcomes.forEach { outcome ->
                     val guided = batchExecutor.withFailureGuidance(outcome)
                     val result = rootCauseGuard.inspectAndAnnotate(outcome.call, outcome.executedArgs, guided)
+                    if (outcome.call.name == "edit_file" || outcome.call.name == "write_file") {
+                        val parsedResult = AgentToolRetryPolicy.parse(result.content)
+                        if (parsedResult?.opt("ok") == true) {
+                            val editedPath = runCatching {
+                                JSONObject(outcome.executedArgs.ifBlank { "{}" }).optString("path")
+                            }.getOrDefault("").trim()
+                            if (editedPath.isNotEmpty()) {
+                                editedFilesInRun += editedPath
+                                pinnedState.recordModifiedFile(editedPath, outcome.call.name)
+                            }
+                        }
+                    }
                     val original = AgentConversationCodec.toolResultMessage(outcome.call, result)
                     val preview = if (!result.sensitive && outcome.call.id !in sensitiveToolCallIds &&
                         result.images.isEmpty() && AgentToolResultPages.NAME in availableToolNames
                     ) {
-                        resultPages.preview(outcome.call.name, result.content, context.effectiveContextWindow, config.toolResultPagingCap, arguments = runCatching { JSONObject(outcome.call.argumentsJson.ifBlank { "{}" }) }.getOrNull())
+                        resultPages.preview(outcome.call.name, result.content, context.effectiveContextWindow, config.toolResultPagingCap, arguments = runCatching { JSONObject(outcome.executedArgs.ifBlank { "{}" }) }.getOrNull())
                     } else null
                     if (preview == null) appendMessage(original) else {
                         messages.put(AgentConversationCodec.toolResultMessage(outcome.call, result.copy(content = preview)))
@@ -467,6 +491,12 @@ internal class AgentLoop(
                 }
                 appendToolImages(round, outcomes)
                 publishTranscript()
+                activeLane = AgentExecutionLaneRouter.shouldEscalate(
+                    current = activeLane,
+                    completedRounds = round,
+                    editedFilesCount = editedFilesInRun.size,
+                    toolCallsCount = localCalls.toInt(),
+                )
                 round += 1
                 continue
             }

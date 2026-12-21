@@ -124,6 +124,7 @@ internal object AgentModelClient {
         onTaskStage: (AgentTaskStage) -> Unit = {},
         handoffCapture: io.gatta.core.agent.handoff.SessionHandoffCapture? = null,
         healthMonitor: ContextHealthMonitor? = null,
+        initialLane: ExecutionLane = ExecutionLane.STANDARD,
         onEvent: (AgentEvent) -> Unit = {}
     ): ModelResponse.Text {
         config.validate()
@@ -430,6 +431,7 @@ internal object AgentModelClient {
             },
             handoffCapture = handoffCapture,
             healthMonitor = healthMonitor,
+            initialLane = initialLane,
         )
         val result = try {
             if (compactOnly) loop.compactOnly() else loop.run()

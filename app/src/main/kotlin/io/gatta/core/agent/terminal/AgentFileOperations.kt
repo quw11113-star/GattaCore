@@ -177,7 +177,15 @@ internal class AgentFileOperations(private val backend: FileToolBackend) {
         cursor: String? = null,
         includeHidden: Boolean = false,
         caseSensitive: Boolean = true,
-    ): String = FileToolSearch(backend).grep(path, query, glob, limit, cursor, includeHidden, caseSensitive)
+        fast: Boolean = false,
+    ): String = if (fast) {
+        FileToolSearch(backend).fastGrep(path, query, glob, limit, cursor, includeHidden, caseSensitive)
+    } else {
+        FileToolSearch(backend).grep(path, query, glob, limit, cursor, includeHidden, caseSensitive)
+    }
+
+    fun repoMap(path: String, maxFiles: Int = 80, maxDepth: Int = 6): String =
+        RepoMapBuilder(backend, maxFiles = maxFiles, maxDepth = maxDepth).build(path)
 
     private fun regularFile(path: String, expectedRevision: String?): FileToolStat {
         val stat = backend.stat(backend.resolve(path))

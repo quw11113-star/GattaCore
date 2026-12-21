@@ -49,6 +49,7 @@ internal class AgentContextCompactor(
         sensitiveIds: Set<String>,
         contextWindow: Int = 0,
         mode: Mode = Mode.MANUAL,
+        pinnedState: PinnedWorkingState? = null,
     ): JSONArray {
         refinedByModel = false
         controller.throwIfCancelled()
@@ -64,6 +65,8 @@ internal class AgentContextCompactor(
         if (splits.isEmpty()) throw failure("CONTEXT_NOT_COMPACTABLE", "没有可安全压缩的完整历史批次。")
 
         val weights = history.map { AgentContextBudget.estimateMessage(it) }
+        val suffix = LongArray(weights.size + 1)
+        for (index in weights.indices.reversed()) suffix[index] = suffix[index + 1] + weights[index]
         val originalLength = messages.toString().length
         val target = if (contextWindow > 0) (contextWindow * mode.targetRatio).toLong() else Long.MAX_VALUE
         val digestBudget = digestBudget(contextWindow)
@@ -71,11 +74,11 @@ internal class AgentContextCompactor(
         val tried = HashSet<Int>()
         var chosen: Triple<Plan, String, JSONArray>? = null
         for (ratio in mode.tailRatios) {
-            val end = chooseEnd(splits, weights, ratio, contextWindow)
+            val end = chooseEnd(splits, suffix, ratio, contextWindow)
             if (!tried.add(end)) continue
             val plan = plan(history, latestUser, end, sensitiveIds) ?: continue
             val digest = AgentContextLocalDigest.build(plan.source, digestBudget)
-            val candidate = assemble(messages, systemCount, history, plan, digest)
+            val candidate = assemble(messages, systemCount, history, plan, digest, pinnedState)
             chosen = Triple(plan, digest, candidate)
             val smaller = candidate.toString().length < originalLength
             if (smaller && AgentContextBudget.estimate(candidate, systemCount) <= target) break
@@ -84,7 +87,7 @@ internal class AgentContextCompactor(
         var result = picked.third
         if (mode.refine) {
             refine(picked.second)?.let { refined ->
-                result = assemble(messages, systemCount, history, picked.first, refined)
+                result = assemble(messages, systemCount, history, picked.first, refined, pinnedState)
                 refinedByModel = true
             }
         }
@@ -114,13 +117,15 @@ internal class AgentContextCompactor(
         val durable = AgentConversationCodec.transcript(source, 0, sensitiveIds)
         if (durable.isEmpty()) return null
         val safe = durable.map { message ->
-            val content = AgentConversationCodec.toJsonObject(message).opt("content")
-            val text = if (content is JSONArray) buildString {
-                for (index in 0 until content.length()) {
-                    val part = content.optJSONObject(index) ?: continue
-                    if (part.optString("type") in setOf("text", "input_text")) append(part.optString("text"))
-                    else append("[图片观察已省略]")
-                }
+            val text = if (message.contentJson.isNotBlank()) {
+                val parts = runCatching { JSONArray(message.contentJson) }.getOrNull()
+                if (parts != null) buildString {
+                    for (index in 0 until parts.length()) {
+                        val part = parts.optJSONObject(index) ?: continue
+                        if (part.optString("type") in TEXT_PART_TYPES) append(part.optString("text"))
+                        else append("[图片观察已省略]")
+                    }
+                } else message.content
             } else message.content
             message.copy(content = text, contentJson = "", reasoningContent = "")
         }
@@ -133,13 +138,20 @@ internal class AgentContextCompactor(
         history: List<JSONObject>,
         plan: Plan,
         summary: String,
+        pinnedState: PinnedWorkingState? = null,
     ): JSONArray {
         val covered = plan.source.sumOf { it.compactedUserTurns + if (it.role == "user") 1 else 0 }
         val result = JSONArray()
         for (index in 0 until systemCount) result.put(messages.getJSONObject(index))
+        val pinnedBlock = pinnedState?.takeUnless { it.isEmpty() }?.toPromptBlock().orEmpty()
+        val summaryContent = if (pinnedBlock.isNotEmpty()) {
+            "$SUMMARY_HEADER\n$pinnedBlock\n\n$summary"
+        } else {
+            "$SUMMARY_HEADER\n$summary"
+        }
         result.put(AgentConversationCodec.toJsonObject(AgentModelClient.ConversationMessage(
             role = "assistant",
-            content = "$SUMMARY_HEADER\n$summary",
+            content = summaryContent,
             contextSummary = true,
             compactedUserTurns = covered,
             summaryThroughUserTurn = covered + if (plan.protectedUser != null) 1 else 0,
@@ -166,6 +178,7 @@ internal class AgentContextCompactor(
         private const val DIGEST_MIN_TOKENS = 2_000
         private const val DIGEST_MAX_TOKENS = 24_000
         private const val DIGEST_UNKNOWN_WINDOW_TOKENS = 12_000
+        private val TEXT_PART_TYPES = setOf("text", "input_text")
 
         private fun digestBudget(window: Int): Int =
             if (window > 0) (window * DIGEST_WINDOW_RATIO).toInt().coerceIn(DIGEST_MIN_TOKENS, DIGEST_MAX_TOKENS)
@@ -175,10 +188,8 @@ internal class AgentContextCompactor(
          * 选出最大的保留尾部不超过 [ratio]×窗口的切点；没有满足的切点，或要求不保留尾部时，
          * 取最靠后的切点（只保留未完成的工具链）。
          */
-        private fun chooseEnd(splits: List<Int>, weights: List<Int>, ratio: Double, window: Int): Int {
+        private fun chooseEnd(splits: List<Int>, suffix: LongArray, ratio: Double, window: Int): Int {
             if (ratio <= 0.0 || window <= 0) return splits.last()
-            val suffix = LongArray(weights.size + 1)
-            for (index in weights.indices.reversed()) suffix[index] = suffix[index + 1] + weights[index]
             val budget = window * ratio
             return splits.firstOrNull { suffix[it] <= budget } ?: splits.last()
         }

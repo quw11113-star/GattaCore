@@ -18,10 +18,12 @@ internal class AgentContextSession(
     private val onContextSnapshot: (AgentContextSnapshot) -> Unit,
     private val transcriptSize: () -> Int = { 0 },
     private val roleplay: Boolean = false,
+    private val pinnedState: PinnedWorkingState? = null,
 ) {
     private val contextWindow = config.knownContextWindow
     /** 该模型实测溢出过的体积；没有记录时为 null，表示没有额外约束。 */
-    private val learnedCeiling: Int? = AgentContextWindowLearner.ceilingFor(config)
+    @Volatile
+    private var learnedCeiling: Int? = AgentContextWindowLearner.ceilingFor(config)
     /**
      * 服务端未声明窗口时的保守回退值。
      *
@@ -41,10 +43,11 @@ internal class AgentContextSession(
             declared
         }
     } ?: FALLBACK_CONTEXT_WINDOW
-    val effectiveContextWindow: Int =
-        minOf(trustedContextWindow, learnedCeiling ?: Int.MAX_VALUE)
+    val effectiveContextWindow: Int
+        get() = minOf(trustedContextWindow, learnedCeiling ?: Int.MAX_VALUE)
     private var inputTokens: Int? = null
     private var compacted = false
+    private var lastOverflowCompactedLength = -1
     private var consumedSupplementCount = 0
     private var consumedUserTurns = (systemCount until messages.length()).sumOf {
         val message = messages.getJSONObject(it)
@@ -64,8 +67,14 @@ internal class AgentContextSession(
      * 声明窗口不可信时，这是唯一能拿到的实测上限：记下来，同模型下次
      * 在溢出前就压缩，而不是再撞一次 400 把整段历史报废。
      */
-    fun recordOverflow() {
-        AgentContextWindowLearner.record(config, AgentContextBudget.estimate(messages, systemCount))
+    fun recordOverflow(schemaTokens: Int = 0) {
+        val observed = AgentContextBudget.estimate(messages, systemCount)
+        if (observed > 0) {
+            val reserve = AgentContextBudget.providerReserve(config.providerInputReserveTokens, trustedContextWindow)
+            val totalObserved = AgentContextBudget.sum(observed, schemaTokens, reserve)
+            learnedCeiling = learnedCeiling?.let { minOf(it, totalObserved) } ?: totalObserved
+            AgentContextWindowLearner.record(config, observed)
+        }
     }
 
     fun userAppended() {
@@ -107,6 +116,7 @@ internal class AgentContextSession(
             return false
         }
         if (!force && (!config.autoCompactionEnabled ||
+                (final && lastOverflowCompactedLength >= 0 && messages.length() <= lastOverflowCompactedLength + 1) ||
                 before < effectiveContextWindow * TRIGGER_RATIO ||
                 before < autoRetryAbove)
         ) {
@@ -141,8 +151,10 @@ internal class AgentContextSession(
         val before = AgentContextBudget.estimate(messages, systemCount)
         // 真实上限一定低于当前体积：以当前体积为窗口收紧，而不是相信可能偏大的声明窗口。
         val window = minOf(effectiveContextWindow, before).coerceAtLeast(1)
-        return runCompaction(before, AgentContextCompactor.Mode.OVERFLOW, window,
+        val done = runCompaction(before, AgentContextCompactor.Mode.OVERFLOW, window,
             force = false, final = false, swallowAll = true)
+        if (done) lastOverflowCompactedLength = messages.length()
+        return done
     }
 
     private fun runCompaction(
@@ -159,6 +171,7 @@ internal class AgentContextSession(
             val compactor = AgentContextCompactor(config, provider, runController, roleplay = roleplay)
             val candidate = compactor.compact(
                 messages, systemCount, sensitiveIds(), contextWindow = window, mode = mode,
+                pinnedState = pinnedState,
             )
             runController.throwIfCancelled()
             val wasCompacted = compacted

@@ -269,12 +269,6 @@ internal class AgentToolBatchExecutor(
             )
         }
 
-        if (roundCall.name == "edit_file" || roundCall.name == "write_file") {
-            runCatching { JSONObject(executionCall.argumentsJson).optString("path") }
-                .getOrNull()
-                ?.takeIf { it.isNotBlank() }
-                ?.let(rootCauseGuard::captureBaselineIfNeeded)
-        }
         val toolStartedAt = nowNanos()
         var retries = 0
         val result = try {
@@ -314,10 +308,8 @@ internal class AgentToolBatchExecutor(
                 sensitiveToolCallIds += roundCall.id
             }
             val receipt = AgentToolRetryPolicy.parse(result.content)
-            if (guardedWrite && receipt != null && AgentToolRetryPolicy.classify(roundCall.name, receipt, executionCall.argumentsJson) in setOf(
-                    AgentToolRetryPolicy.Kind.UNKNOWN_OUTCOME,
-                    AgentToolRetryPolicy.Kind.POSSIBLE_SIDE_EFFECT,
-                )
+            if (guardedWrite && receipt != null &&
+                AgentToolRetryPolicy.classify(roundCall.name, receipt, executionCall.argumentsJson) in UNCERTAIN_OUTCOME_KINDS
             ) {
                 if (replayKey == null) uncertainLargeWrites += roundCall.name else uncertainWrites += replayKey
             }
@@ -325,10 +317,7 @@ internal class AgentToolBatchExecutor(
                 guiObservationRequired = false
             } else if (AgentToolRequirements.requiresGuiControl(roundCall.name) &&
                 roundCall.name != "observe_screen" && receipt != null &&
-                AgentToolRetryPolicy.classify(roundCall.name, receipt, roundCall.argumentsJson) in setOf(
-                    AgentToolRetryPolicy.Kind.UNKNOWN_OUTCOME,
-                    AgentToolRetryPolicy.Kind.POSSIBLE_SIDE_EFFECT,
-                )
+                AgentToolRetryPolicy.classify(roundCall.name, receipt, executionCall.argumentsJson) in UNCERTAIN_OUTCOME_KINDS
             ) {
                 guiObservationRequired = true
             }
@@ -388,6 +377,13 @@ internal class AgentToolBatchExecutor(
                 command = result.command,
                 durationMs = durationMs,
             ),
+        )
+    }
+
+    private companion object {
+        val UNCERTAIN_OUTCOME_KINDS = setOf(
+            AgentToolRetryPolicy.Kind.UNKNOWN_OUTCOME,
+            AgentToolRetryPolicy.Kind.POSSIBLE_SIDE_EFFECT,
         )
     }
 }

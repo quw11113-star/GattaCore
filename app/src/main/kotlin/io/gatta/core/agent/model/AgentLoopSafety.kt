@@ -21,6 +21,10 @@ internal object AgentLoopSafety {
 
     /** 电脑端只读 action：可与其它只读调用并行；写操作/命令执行必须串行。 */
     private val PC_ACT_READ_ONLY_ACTIONS = setOf("ls", "glob", "read_text", "read_many", "grep", "outline", "which", "bg_status", "log", "pty_list", "pty_read")
+    private val GIT_READ_ONLY_ACTIONS = setOf("status", "diff", "log", "checkpoint_diff")
+    private val TERMINAL_JOB_PARALLEL_ACTIONS = setOf("start", "list", "read", "stop")
+    private val GDRIVE_READ_ONLY_ACTIONS = setOf("list", "listremotes", "about", "check")
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
 
     /**
      * 纯无副作用只读工具白名单：同一轮模型并发发起多个此类调用时，可安全并行执行（上限 MAX_PARALLEL_READS），
@@ -32,6 +36,7 @@ internal object AgentLoopSafety {
         "list_directory",
         "glob_files",
         "grep_files",
+        "repo_map",
         "web_search",
         "fetch_url",
         "inspect_app",
@@ -75,7 +80,7 @@ internal object AgentLoopSafety {
 
     // 保留旧签名以兼容已有单元测试与调用方。
     fun parallelReadResource(name: String): String? = when (name) {
-        "stat_file", "list_directory", "read_file", "glob_files", "grep_files" -> "filesystem"
+        "stat_file", "list_directory", "read_file", "glob_files", "grep_files", "repo_map" -> "filesystem"
         "get_display_state" -> "display-settings"
         "device_status" -> "device-metrics"
         "web_search", "fetch_url" -> "web-read"
@@ -98,7 +103,7 @@ internal object AgentLoopSafety {
                     val inner = args?.optJSONObject("args") ?: args
                     val gitAction = inner?.optString("git_action")?.ifBlank { inner.optString("sub_action") }
                         ?.trim()?.lowercase().orEmpty().ifEmpty { "status" }
-                    if (gitAction in setOf("status", "diff", "log", "checkpoint_diff")) {
+                    if (gitAction in GIT_READ_ONLY_ACTIONS) {
                         "pc-read:${toolCall.id}"
                     } else {
                         "pc-write"
@@ -134,7 +139,7 @@ internal object AgentLoopSafety {
                 val args = runCatching { org.json.JSONObject(toolCall.argumentsJson.ifBlank { "{}" }) }
                     .getOrNull() ?: return null
                 val action = args.optString("action").lowercase()
-                if (action in setOf("start", "list", "read", "stop")) "terminal-job:${toolCall.id}" else null
+                if (action in TERMINAL_JOB_PARALLEL_ACTIONS) "terminal-job:${toolCall.id}" else null
             }
             "task_plan" -> {
                 val args = runCatching { JSONObject(toolCall.argumentsJson.ifBlank { "{}" }) }.getOrNull()
@@ -144,7 +149,7 @@ internal object AgentLoopSafety {
             "gdrive_rclone" -> {
                 val args = runCatching { JSONObject(toolCall.argumentsJson.ifBlank { "{}" }) }.getOrNull()
                 val action = args?.optString("action", "")?.trim()?.lowercase().orEmpty()
-                if (action in setOf("list", "listremotes", "about", "check")) "read:${toolCall.id}" else null
+                if (action in GDRIVE_READ_ONLY_ACTIONS) "read:${toolCall.id}" else null
             }
             else -> null
         }
@@ -153,8 +158,14 @@ internal object AgentLoopSafety {
     fun replayKey(name: String, args: String): String? {
         if (args.length > 65_536) return null
         val normalized = runCatching { canonical(JSONObject(args)) }.getOrDefault(args)
-        return MessageDigest.getInstance("SHA-256").digest("$name\u0000$normalized".toByteArray())
-            .joinToString("") { "%02x".format(it) }
+        val bytes = MessageDigest.getInstance("SHA-256").digest("$name\u0000$normalized".toByteArray())
+        val chars = CharArray(bytes.size * 2)
+        for (index in bytes.indices) {
+            val value = bytes[index].toInt() and 0xFF
+            chars[index * 2] = HEX_CHARS[value ushr 4]
+            chars[index * 2 + 1] = HEX_CHARS[value and 0x0F]
+        }
+        return String(chars)
     }
 
     private fun canonical(value: Any?, depth: Int = 0): String {

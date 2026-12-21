@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal object AgentFileToolCatalog {
-    val names = setOf("read_file", "write_file", "edit_file", "stat_file", "list_directory", "glob_files", "grep_files")
+    val names = setOf("read_file", "write_file", "edit_file", "stat_file", "list_directory", "glob_files", "grep_files", "repo_map")
 
     fun appendTo(tools: JSONArray) {
         tools.put(tool("read_file", "读取 UTF-8 文本。已知路径直接读取；返回的 next_offset_bytes 是准确续读位置，续读同时传 expected_revision。支持 start_line 定位；超长行可分段，二进制请使用对应媒体工具。", properties()
@@ -44,7 +44,12 @@ internal object AgentFileToolCatalog {
             .put("limit", integer("最多返回匹配条数，默认 50。", 1, 200))
             .put("cursor", text("上次查询返回的续查游标，保持所有查询条件不变。", FileToolSearch.MAX_CURSOR_CHARS))
             .put("case_sensitive", JSONObject().put("type", "boolean").put("default", true))
-            .put("include_hidden", JSONObject().put("type", "boolean").put("default", false)), listOf("query")))
+            .put("include_hidden", JSONObject().put("type", "boolean").put("default", false))
+            .put("fast", JSONObject().put("type", "boolean").put("default", false).put("description", "设为 true 时优先使用原生 rg/git grep 加速大型代码库检索，不可用时自动降级。")), listOf("query")))
+        tools.put(tool("repo_map", "扫描代码仓库目录骨架并提取顶层类、接口与函数签名，适合大型代码库摸底与重构前定位入口，减少盲目翻目录。", properties()
+            .put("path", path())
+            .put("max_files", integer("最多索引的源码文件数，默认 80。", 1, 200))
+            .put("max_depth", integer("最大递归目录深度，默认 6。", 1, 12)), emptyList()))
     }
 
     private fun properties(): JSONObject = JSONObject()

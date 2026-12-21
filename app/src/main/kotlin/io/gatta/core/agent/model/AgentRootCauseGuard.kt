@@ -1,7 +1,5 @@
 package io.gatta.core.agent.model
 
-import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -16,52 +14,19 @@ import org.json.JSONObject
  * 2. 强制「先诊断、再动手」与语义震荡（鬼打墙）检测：
  *    若某文件在失败后未经上游源码读取/检索即被反复编辑，或同一文件反复修改 ≥ 3 次仍持续报错，
  *    向下一轮注入临时运行时根因诊断约束（不写入持久历史，保护 Prompt Cache）。
- * 3. 改前基线快照登记：
- *    在每次修改常规本地文本文件前留存最初内容快照（单文件 ≤ 512 KiB），供后续核对与一键回滚。
  */
 internal class AgentRootCauseGuard {
-
-    data class FileBaseline(
-        val path: String,
-        val existedBefore: Boolean,
-        val originalContent: String?,
-        val editCount: Int,
-    )
 
     private val lock = Any()
     private var hasSeenFailure = false
     private var lastFailureSummary = ""
     private var readsSinceLastEdit = 0
     private val fileEditCounts = linkedMapOf<String, Int>()
-    private val fileBaselines = linkedMapOf<String, FileBaseline>()
     private var lastEditedPath: String? = null
     private var blindEditStreakOnSameFile = 0
     private var nextHint: String? = null
 
     fun pendingHint(): String? = synchronized(lock) { nextHint }
-
-    fun baselinesSnapshot(): List<FileBaseline> = synchronized(lock) { fileBaselines.values.toList() }
-
-    /**
-     * 在文件修改工具执行前留存基线（可选调用）；即便未预先调用，observe 也会按路径记账。
-     */
-    fun captureBaselineIfNeeded(path: String) {
-        val clean = path.trim()
-        if (clean.isEmpty() || !clean.startsWith("/")) return
-        synchronized(lock) {
-            if (clean in fileBaselines) return
-            val file = File(clean)
-            val baseline = runCatching {
-                when {
-                    !file.exists() -> FileBaseline(clean, existedBefore = false, originalContent = null, editCount = 0)
-                    file.isFile && file.canRead() && file.length() <= MAX_BASELINE_BYTES ->
-                        FileBaseline(clean, existedBefore = true, originalContent = file.readText(Charsets.UTF_8), editCount = 0)
-                    else -> FileBaseline(clean, existedBefore = true, originalContent = null, editCount = 0)
-                }
-            }.getOrDefault(FileBaseline(clean, existedBefore = true, originalContent = null, editCount = 0))
-            fileBaselines[clean] = baseline
-        }
-    }
 
     /**
      * 审视单条工具调用回执：更新故障/探索状态，并在发现「治标补丁气味」时向回执附加轻量提醒。
@@ -121,7 +86,6 @@ internal class AgentRootCauseGuard {
                 if (path.isNotEmpty()) {
                     val count = (fileEditCounts[path] ?: 0) + 1
                     fileEditCounts[path] = count
-                    fileBaselines[path]?.let { b -> fileBaselines[path] = b.copy(editCount = count) }
                     if (path == lastEditedPath && readsSinceLastEdit == 0) {
                         blindEditStreakOnSameFile++
                     } else {
@@ -248,7 +212,6 @@ internal class AgentRootCauseGuard {
     }
 
     companion object {
-        private const val MAX_BASELINE_BYTES = 512L * 1024L
         private val EXPLORE_TOOLS = setOf("read_file", "grep_files", "glob_files", "list_directory", "stat_file", "conversation_history")
         private val CODE_EDIT_TOOLS = setOf("edit_file", "write_file")
         private val VERIFY_TOOLS = setOf("terminal", "terminal_job", "pc_act")

@@ -336,6 +336,12 @@ internal class AgentRuntimeRunExecutor(
                 activeGroupMode = activeGroupMode,
                 isRoleplay = roleplayContext != null,
             )
+            val laneDecision = io.gatta.core.agent.model.AgentExecutionLaneRouter.classify(
+                userPrompt = request.prompt,
+                hasActiveLongTask = io.gatta.core.agent.tool.ToolAuthorizationHub.isGoalLoopActive(conversationId),
+                hasImages = request.images.isNotEmpty(),
+                isSubagent = false,
+            )
             val peerSwarmResponse = if (
                 activeGroupMode == io.gatta.core.agent.subagent.GroupChatMode.PEER &&
                 request.operation == AgentRuntimeWire.OP_CHAT &&
@@ -416,6 +422,7 @@ internal class AgentRuntimeRunExecutor(
                 inputPreprocess = PromptPreprocessChain.fromPrefs(),
                 handoffCapture = handoffCapture,
                 healthMonitor = healthMonitor,
+                initialLane = laneDecision.lane,
             ) { event ->
                 timing.accept(event)
                 acceptEvent(

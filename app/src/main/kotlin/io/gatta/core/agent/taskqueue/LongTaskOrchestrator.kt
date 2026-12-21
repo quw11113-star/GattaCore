@@ -211,7 +211,9 @@ internal class LongTaskCoordinator(
             return
         }
         pendingAdvanceJobs.remove(conversationId)?.cancel()
-        val job = scope.launch {
+        lateinit var job: Job
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
             val plan = runCatching { planRepositoryProvider()?.activePlanForConversation(conversationId) }.getOrNull()
             // 检查是否还有未完工的持久化步骤（若刚新建并全部完成，activePlan 会变为空，此时不应立刻停，但若刚才还在追问卡片/未建表也允许继续）
             val recentSubagents = runCatching {
@@ -255,27 +257,41 @@ internal class LongTaskCoordinator(
                 unreadSubagents = unreadTerminal,
             )
             bridge?.dispatchHiddenTurn(conversationId, nextPrompt)
+            } finally {
+                pendingAdvanceJobs.remove(conversationId, job)
+            }
         }
         pendingAdvanceJobs[conversationId] = job
+        job.start()
     }
 
     fun onSubagentTerminalEvent(event: SubagentTerminalEvent) {
         val targetKey = resolveHandoffEventConversation(event.conversationKey)
         val normalized = if (targetKey == event.conversationKey) event else event.copy(conversationKey = targetKey)
         if (normalized.conversationKey.isBlank()) return
+        val key = normalized.conversationKey
+        val scheduledJob: Job
         synchronized(pendingBatchLock) {
-            pendingCompletionBatches.getOrPut(normalized.conversationKey) { mutableListOf() }.add(normalized)
-        }
-        pendingBatchJobs.remove(normalized.conversationKey)?.cancel()
-        pendingBatchJobs[normalized.conversationKey] = scope.launch {
-            if (completionBatchDebounceMs > 0L) delay(completionBatchDebounceMs)
-            val batch = synchronized(pendingBatchLock) {
-                pendingCompletionBatches.remove(normalized.conversationKey)?.toList().orEmpty()
+            pendingCompletionBatches.getOrPut(key) { mutableListOf() }.add(normalized)
+            pendingBatchJobs.remove(key)?.cancel()
+            lateinit var job: Job
+            job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                try {
+                    if (completionBatchDebounceMs > 0L) delay(completionBatchDebounceMs)
+                    val batch = synchronized(pendingBatchLock) {
+                        pendingCompletionBatches.remove(key)?.toList().orEmpty()
+                    }
+                    if (batch.isNotEmpty()) {
+                        deliverSubagentBatch(key, batch)
+                    }
+                } finally {
+                    pendingBatchJobs.remove(key, job)
+                }
             }
-            if (batch.isNotEmpty()) {
-                deliverSubagentBatch(normalized.conversationKey, batch)
-            }
+            pendingBatchJobs[key] = job
+            scheduledJob = job
         }
+        scheduledJob.start()
     }
 
     /** 旧会话已把目标闭环交接给新会话时，把旧会话仍在途的子智能体回报改投到新会话。 */

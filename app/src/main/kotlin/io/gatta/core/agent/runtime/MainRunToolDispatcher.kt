@@ -3,6 +3,7 @@ package io.gatta.core.agent.runtime
 import android.content.Context
 import io.gatta.core.agent.memory.ConversationMemoryPins
 import io.gatta.core.agent.model.AgentModelClient
+import io.gatta.core.agent.refactor.RefactorForgeTools
 import io.gatta.core.agent.roleplay.CharacterMemoryTools
 import io.gatta.core.agent.subagent.AgentCollabStore
 import io.gatta.core.agent.subagent.AgentRoomEngine
@@ -49,6 +50,7 @@ internal fun buildMainRunTools(
     }
     if (!isRoleplay && activeGroupMode == null) {
         TaskPlanTools.appendSchemas(tools)
+        RefactorForgeTools.appendSchemas(tools)
     }
 }
 
@@ -87,7 +89,11 @@ internal fun composeMainRunPrompt(
                 TaskPlanTools.buildPromptSnapshot(activePlan, recentSubagents)
             }
         }.getOrDefault("")
-        if (planSnapshot.isNotBlank()) "$planSnapshot\n\n$basePrompt" else basePrompt
+        val refactorSnapshot = if (!basePrompt.contains(RefactorForgeTools.SNAPSHOT_HEADER)) {
+            runCatching { RefactorForgeTools.buildPromptSnapshot(context) }.getOrDefault("")
+        } else ""
+        val prefix = listOf(planSnapshot, refactorSnapshot).filter(String::isNotBlank).joinToString("\n\n")
+        if (prefix.isNotBlank()) "$prefix\n\n$basePrompt" else basePrompt
     } else {
         basePrompt
     }
@@ -158,6 +164,9 @@ internal class MainRunToolDispatcher(
 
             call.name in TaskPlanTools.names ->
                 TaskPlanTools.execute(appContext, browserKey, call)
+
+            call.name in RefactorForgeTools.names ->
+                RefactorForgeTools.execute(appContext, conversationId, call)
 
             call.name in CharacterMemoryTools.NAMES && characterMemoryTools != null ->
                 characterMemoryTools.execute(call)

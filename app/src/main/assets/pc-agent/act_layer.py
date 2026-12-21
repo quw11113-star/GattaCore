@@ -22,10 +22,34 @@ import sys
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
+def terminate_process_tree(pid: int | None, timeout: float = 5.0) -> None:
+    """终止目标进程及其子进程树（Windows 下使用 taskkill /F /T，避免留下孤儿进程）。"""
+    if not pid or int(pid) <= 0:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(int(pid))],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout,
+                creationflags=CREATE_NO_WINDOW,
+            )
+            return
+        except Exception:
+            pass
+    try:
+        os.kill(int(pid), 9)
+    except Exception:
+        pass
 
 
 def smart_truncate_output(text: str, max_chars: int = 16000) -> tuple[str, bool]:
@@ -102,6 +126,7 @@ class _WarmPsSession:
         self.lock = threading.Lock()
         self.proc = None
         self.last_used = time.time()
+        self.in_use = 0
         self._start()
 
     def _start(self):
@@ -132,15 +157,25 @@ class _WarmPsSession:
         return self.proc is not None and self.proc.poll() is None
 
     def close(self):
-        if self.proc is not None:
+        proc = self.proc
+        if proc is not None:
+            if proc.poll() is None and getattr(proc, "pid", None):
+                terminate_process_tree(proc.pid)
             try:
-                self.proc.kill()
+                if proc.poll() is None:
+                    proc.kill()
             except Exception:
                 pass
             try:
-                self.proc.wait(timeout=2)
+                proc.wait(timeout=2)
             except Exception:
                 pass
+            for stream in (getattr(proc, "stdin", None), getattr(proc, "stdout", None)):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
             self.proc = None
 
     def run(self, command: str, cwd: str | None = None, timeout_sec: float = 30.0):
@@ -173,18 +208,22 @@ class _WarmPsSession:
 
             output_lines: list[str] = []
             exit_code = 0
+            exited_early = False
             done_event = threading.Event()
             error_holder: list[Exception] = []
 
             proc = self.proc
+
             def _reader():
-                nonlocal exit_code
+                nonlocal exit_code, exited_early
                 try:
                     prefix = f"{sentinel}:"
                     while True:
                         raw_line = proc.stdout.readline()
                         if not raw_line:
-                            raise EOFError("PowerShell process exited unexpectedly")
+                            exited_early = True
+                            done_event.set()
+                            return
                         line = raw_line.decode("utf-8", errors="replace")
                         idx = line.find(prefix)
                         if idx >= 0:
@@ -207,11 +246,18 @@ class _WarmPsSession:
             finished = done_event.wait(timeout=timeout_sec)
 
             if not finished:
-                self._start()
+                self.close()
                 raise TimeoutError(f"PowerShell command timed out after {timeout_sec}s")
             if error_holder:
-                self._start()
+                self.close()
                 raise error_holder[0]
+            if exited_early:
+                try:
+                    rc = proc.wait(timeout=2)
+                except Exception:
+                    rc = proc.poll()
+                exit_code = int(rc) if rc is not None else 1
+                self.close()
 
             return exit_code, "".join(output_lines)
 
@@ -223,22 +269,54 @@ class WarmPowerShellPool:
         self.shell_exe = shutil.which("pwsh") or shutil.which("powershell") or "powershell.exe"
         self.pool_size = max(2, min(pool_size, 4))
         self._pool: queue.Queue = queue.Queue()
-        self._sticky: dict[str, _WarmPsSession] = {}
+        self._sticky: OrderedDict[str, _WarmPsSession] = OrderedDict()
         self._sticky_lock = threading.Lock()
         for _ in range(self.pool_size):
             self._pool.put(_WarmPsSession(self.shell_exe))
 
     MAX_STICKY_SESSIONS = 8
 
-    def _evict_sticky_locked(self) -> None:
-        """超过上限时按最久未使用顺序关闭旧会话，防止常驻 PowerShell 无限增长。"""
-        while len(self._sticky) >= self.MAX_STICKY_SESSIONS:
-            oldest_id = next(iter(self._sticky))
-            old = self._sticky.pop(oldest_id)
-            try:
-                old.close()
-            except Exception:
-                pass
+    def _pop_idle_lru_locked(self, target_size: int) -> list[_WarmPsSession]:
+        """按真 LRU 弹出空闲的旧粘性会话，永不中断正在执行的会话。"""
+        evicted: list[_WarmPsSession] = []
+        while len(self._sticky) > target_size:
+            victim_id = next((sid for sid, s in self._sticky.items() if s.in_use == 0), None)
+            if victim_id is None:
+                break
+            evicted.append(self._sticky.pop(victim_id))
+        return evicted
+
+    def acquire(self, session_id: str | None = None) -> _WarmPsSession:
+        if not session_id:
+            return self._pool.get()
+        evicted: list[_WarmPsSession] = []
+        with self._sticky_lock:
+            sess = self._sticky.get(session_id)
+            if sess is not None:
+                self._sticky.move_to_end(session_id)
+                sess.in_use += 1
+                return sess
+            sess = _WarmPsSession(self.shell_exe)
+            sess.in_use = 1
+            evicted = self._pop_idle_lru_locked(self.MAX_STICKY_SESSIONS - 1)
+            self._sticky[session_id] = sess
+        for old in evicted:
+            old.close()
+        return sess
+
+    def release(self, sess: _WarmPsSession, session_id: str | None = None) -> None:
+        if not session_id:
+            self._pool.put(sess)
+            return
+        evicted: list[_WarmPsSession] = []
+        with self._sticky_lock:
+            sess.in_use = max(0, sess.in_use - 1)
+            sess.last_used = time.time()
+            if session_id in self._sticky:
+                self._sticky.move_to_end(session_id)
+            evicted = self._pop_idle_lru_locked(self.MAX_STICKY_SESSIONS)
+        for old in evicted:
+            old.close()
 
     def execute(
         self,
@@ -248,20 +326,11 @@ class WarmPowerShellPool:
         session_id: str | None = None,
         max_chars: int = 16000,
     ) -> dict[str, Any]:
-        if session_id:
-            with self._sticky_lock:
-                sess = self._sticky.get(session_id)
-                if sess is None:
-                    self._evict_sticky_locked()
-                    sess = _WarmPsSession(self.shell_exe)
-                    self._sticky[session_id] = sess
+        sess = self.acquire(session_id)
+        try:
             code, out = sess.run(command, cwd=cwd, timeout_sec=timeout_sec)
-        else:
-            sess = self._pool.get()
-            try:
-                code, out = sess.run(command, cwd=cwd, timeout_sec=timeout_sec)
-            finally:
-                self._pool.put(sess)
+        finally:
+            self.release(sess, session_id)
         truncated_out, was_truncated = smart_truncate_output(out, max_chars=max_chars)
         return {
             "ok": code == 0,
@@ -297,36 +366,52 @@ def act_exec(
     safe_timeout = max(5, min(int(timeout or 60), 300))
     use_cmd = (shell or "powershell").strip().lower() == "cmd"
     if not use_cmd:
-        # Windows 上优先走温热 PowerShell 池；池不可用/异常时回退一次性进程。
+        # Windows 上优先走温热 PowerShell 池：仅获取/初始化会话失败时回退一次性进程，
+        # 命令一旦派发给常驻会话就绝不静默重跑，避免非幂等命令被执行两遍。
         if os.name == "nt":
+            sid = session_id or None
+            pool = None
+            sess = None
             try:
-                pooled = get_warm_ps_pool().execute(
-                    command=cmd,
-                    cwd=work_dir,
-                    timeout_sec=float(safe_timeout),
-                    session_id=(session_id or None),
-                    max_chars=16000,
-                )
-                return {
-                    "ok": bool(pooled.get("ok")),
-                    "returncode": int(pooled.get("exit_code", 1)),
-                    "shell": "powershell",
-                    "cwd": work_dir,
-                    "stdout": pooled.get("output", ""),
-                    "stderr": "",
-                    "truncated": bool(pooled.get("truncated", False)),
-                }
-            except TimeoutError as exc:
-                return {
-                    "ok": False,
-                    "error": f"timeout after {safe_timeout}s (use exec_bg + bg_wait for long tasks): {exc}",
-                    "shell": "powershell",
-                    "cwd": work_dir,
-                    "stdout": "",
-                    "stderr": "",
-                }
+                pool = get_warm_ps_pool()
+                sess = pool.acquire(sid)
             except Exception:
-                pass
+                pool = None
+                sess = None
+            if pool is not None and sess is not None:
+                try:
+                    code, out = sess.run(cmd, cwd=work_dir, timeout_sec=float(safe_timeout))
+                    out_t, truncated = smart_truncate_output(out, max_chars=16000)
+                    return {
+                        "ok": code == 0,
+                        "returncode": int(code),
+                        "shell": "powershell",
+                        "cwd": work_dir,
+                        "stdout": out_t,
+                        "stderr": "",
+                        "truncated": truncated,
+                    }
+                except TimeoutError as exc:
+                    return {
+                        "ok": False,
+                        "error": f"timeout after {safe_timeout}s (use exec_bg + bg_wait for long tasks): {exc}",
+                        "shell": "powershell",
+                        "cwd": work_dir,
+                        "stdout": "",
+                        "stderr": "",
+                    }
+                except Exception as exc:
+                    return {
+                        "ok": False,
+                        "returncode": -1,
+                        "error": str(exc),
+                        "shell": "powershell",
+                        "cwd": work_dir,
+                        "stdout": "",
+                        "stderr": "",
+                    }
+                finally:
+                    pool.release(sess, sid)
         ok, code, out, err = _run_powershell(cmd, timeout=safe_timeout, cwd=work_dir)
         out_t, t1 = smart_truncate_output(out, 16000)
         err_t, t2 = smart_truncate_output(err, 8000)
@@ -1171,21 +1256,258 @@ def _strip_diff_prefix(raw: str) -> str:
     return target
 
 
+def _parse_unified_patch(lines: list[str]) -> list[dict[str, Any]]:
+    """将标准 Unified Diff 解析为与 Codex Patch 统一的操作列表。"""
+    ops: list[dict[str, Any]] = []
+    i = 0
+    while i < len(lines):
+        if lines[i].startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ "):
+            old_rel = _strip_diff_prefix(lines[i][4:])
+            new_rel = _strip_diff_prefix(lines[i + 1][4:])
+            i += 2
+            hunks: list[list[str]] = []
+            while i < len(lines) and not (
+                lines[i].startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ ")
+            ):
+                if lines[i].startswith("@@ "):
+                    h = [lines[i]]
+                    i += 1
+                    while (
+                        i < len(lines)
+                        and not lines[i].startswith("@@ ")
+                        and not (
+                            lines[i].startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ ")
+                        )
+                    ):
+                        h.append(lines[i])
+                        i += 1
+                    hunks.append(h)
+                else:
+                    i += 1
+            if old_rel == "/dev/null" and new_rel != "/dev/null":
+                add_lines = [raw[1:] for h in hunks for raw in h[1:] if raw.startswith("+")]
+                ops.append({"action": "add", "path": new_rel, "lines": add_lines})
+            elif new_rel == "/dev/null" and old_rel != "/dev/null":
+                ops.append({"action": "delete", "path": old_rel, "hunks": hunks})
+            else:
+                ops.append({
+                    "action": "update",
+                    "path": old_rel,
+                    "move_to": new_rel if new_rel != old_rel else None,
+                    "hunks": hunks,
+                })
+        else:
+            i += 1
+    return ops
+
+
+def _stage_patch_ops(
+    ops: list[dict[str, Any]],
+    patch_format: str,
+    root_path: Path,
+    expected_revisions: dict[str, str],
+    path_guard: Any,
+) -> tuple[list[tuple[str, Path, Path, bytes | None, str, str | None, int, int]], dict[Path, bytes | None]] | dict[str, Any]:
+    """统一内存预演阶段：校验路径与 revision、叠加同补丁内连续变更，并记录原始磁盘快照。"""
+    staged: list[tuple[str, Path, Path, bytes | None, str, str | None, int, int]] = []
+    virtual: dict[Path, bytes | None] = {}
+    backups: dict[Path, bytes | None] = {}
+    checked_revs: set[Path] = set()
+
+    def backup(p: Path) -> bytes | None:
+        if p not in backups:
+            backups[p] = p.read_bytes() if p.is_file() else None
+        return backups[p]
+
+    def exists_now(p: Path) -> bool:
+        return (virtual[p] is not None) if p in virtual else p.exists()
+
+    def read_now(p: Path) -> bytes | None:
+        if p in virtual:
+            return virtual[p]
+        return backup(p) if p.is_file() else None
+
+    def check_rev(p: Path, raw: bytes, keys: tuple[str, ...]) -> dict[str, Any] | None:
+        if p in checked_revs:
+            return None
+        checked_revs.add(p)
+        exp = next((expected_revisions[k] for k in keys if k and expected_revisions.get(k)), None)
+        if not exp:
+            return None
+        cur = compute_file_revision(str(p), raw)
+        if exp != cur:
+            return {"ok": False, "error": f"revision mismatch on {keys[0]}", "expected_revision": exp, "current_revision": cur}
+        return None
+
+    for op in ops:
+        act = op["action"]
+        rel = op["path"]
+        src_full, err = _resolve_patch_target(root_path, rel, path_guard)
+        if err or src_full is None:
+            return {"ok": False, "error": err or f"invalid path: {rel}"}
+
+        if act == "add":
+            if exists_now(src_full):
+                return {"ok": False, "error": f"add target already exists: {rel}"}
+            backup(src_full)
+            add_lines: list[str] = op["lines"]
+            data = ("\n".join(add_lines) + ("\n" if add_lines else "")).encode("utf-8")
+            staged.append(("add", src_full, src_full, data, rel, None, len(add_lines), 0))
+            virtual[src_full] = data
+            continue
+
+        raw = read_now(src_full)
+        if raw is None:
+            msg = f"delete target not found: {rel}" if act == "delete" else f"patch target not found: {src_full}"
+            return {"ok": False, "error": msg}
+
+        if act == "delete":
+            rev_err = check_rev(src_full, raw, (rel, str(src_full)))
+            if rev_err is not None:
+                return rev_err
+            orig_lines = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").splitlines()
+            rm_count = len(orig_lines)
+            if patch_format == "unified" and op.get("hunks"):
+                try:
+                    _, _, rm_count = _apply_hunks_to_lines(orig_lines, op["hunks"])
+                except ValueError as ve:
+                    return {"ok": False, "error": f"delete patch verification failed on {rel}: {ve}"}
+            staged.append(("delete", src_full, src_full, None, rel, None, 0, rm_count))
+            virtual[src_full] = None
+            continue
+
+        move_to = op.get("move_to")
+        dst_rel = move_to or rel
+        dst_full, dst_err = _resolve_patch_target(root_path, dst_rel, path_guard)
+        if dst_err or dst_full is None:
+            return {"ok": False, "error": dst_err or f"invalid move target: {dst_rel}"}
+        is_move = dst_full != src_full
+        if is_move and exists_now(dst_full):
+            return {"ok": False, "error": f"move destination already exists: {dst_rel}"}
+        rev_err = check_rev(src_full, raw, (rel, dst_rel, str(src_full)))
+        if rev_err is not None:
+            return rev_err
+        backup(dst_full)
+
+        nl = detect_newline_style(raw)
+        orig_text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        ends_nl = orig_text.endswith("\n")
+        orig_lines = orig_text.splitlines()
+        try:
+            if patch_format == "codex":
+                new_lines, added, removed = _apply_codex_hunks_to_lines(orig_lines, op["hunks"])
+            else:
+                new_lines, added, removed = _apply_hunks_to_lines(orig_lines, op["hunks"])
+        except ValueError as ve:
+            return {"ok": False, "error": f"patch failed on {rel}: {ve}"}
+        joined = "\n".join(new_lines) + ("\n" if (ends_nl and new_lines) else "")
+        data = joined.replace("\n", nl).encode("utf-8")
+        staged.append(("move" if is_move else "update", src_full, dst_full, data, dst_rel, rel if is_move else None, added, removed))
+        if is_move:
+            virtual[src_full] = None
+        virtual[dst_full] = data
+
+    return staged, backups
+
+
+def _commit_staged_patch(
+    staged: list[tuple[str, Path, Path, bytes | None, str, str | None, int, int]],
+    backups: dict[Path, bytes | None],
+) -> tuple[list[dict[str, Any]], int, int] | dict[str, Any]:
+    """事务性落盘：任一步写盘或删文件失败时按原始快照逆序回滚。"""
+    updated: list[dict[str, Any]] = []
+    total_added = 0
+    total_removed = 0
+    touched: list[Path] = []
+    created_dirs: list[Path] = []
+
+    def ensure_parent(p: Path) -> None:
+        missing: list[Path] = []
+        cur = p.parent
+        while not cur.exists() and cur != cur.parent:
+            missing.append(cur)
+            cur = cur.parent
+        if missing:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            for d in reversed(missing):
+                if d not in created_dirs:
+                    created_dirs.append(d)
+
+    try:
+        for act, src_full, dst_full, data, rel_display, moved_from, added, removed in staged:
+            total_added += added
+            total_removed += removed
+            if act == "delete":
+                if src_full not in touched:
+                    touched.append(src_full)
+                src_full.unlink()
+                updated.append({"path": rel_display, "action": "delete", "added_lines": 0, "removed_lines": removed})
+                continue
+
+            assert data is not None
+            if act in ("add", "move"):
+                ensure_parent(dst_full)
+            if dst_full not in touched:
+                touched.append(dst_full)
+            with open(dst_full, "wb") as f:
+                f.write(data)
+            if act == "move" and src_full != dst_full:
+                if src_full not in touched:
+                    touched.append(src_full)
+                if src_full.exists():
+                    src_full.unlink()
+            rec: dict[str, Any] = {
+                "path": rel_display,
+                "action": act,
+                "revision": compute_file_revision(str(dst_full), data),
+                "added_lines": added,
+                "removed_lines": removed,
+            }
+            if act == "move":
+                rec["moved_from"] = moved_from
+            updated.append(rec)
+    except Exception as exc:
+        rollback_errors: list[str] = []
+        for p in reversed(touched):
+            orig = backups.get(p)
+            try:
+                if orig is None:
+                    if p.exists():
+                        p.unlink()
+                else:
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    with open(p, "wb") as f:
+                        f.write(orig)
+            except Exception as rb_exc:
+                rollback_errors.append(f"{p}: {rb_exc}")
+        for d in reversed(created_dirs):
+            try:
+                d.rmdir()
+            except Exception:
+                pass
+        err_res: dict[str, Any] = {
+            "ok": False,
+            "error": f"patch write failed (rolled back): {exc}",
+            "rolled_back": not rollback_errors,
+        }
+        if rollback_errors:
+            err_res["rollback_errors"] = rollback_errors
+        return err_res
+
+    return updated, total_added, total_removed
+
+
 def act_apply_patch(
     patch_text: str,
     root: str = ".",
     expected_revisions: dict[str, str] | None = None,
     path_guard: Any = None,
 ) -> dict[str, Any]:
-    """多文件原子补丁引擎：自动识别 Codex Patch 与标准 Unified Diff，支持增删改移与偏移容错。"""
+    """多文件原子补丁引擎：自动识别 Codex Patch 与标准 Unified Diff，支持增删改移、偏移容错与写盘失败回滚。"""
     expected_revisions = expected_revisions or {}
     root_path = Path(os.path.expanduser(root or "."))
     lines = patch_text.replace("\r\n", "\n").splitlines()
     is_codex = any(l == "*** Begin Patch" for l in lines)
-
-    # staged 项: (action, src_full, dst_full, data_bytes_or_none, rel_display, moved_from_or_none, added, removed)
-    staged: list[tuple[str, Path, Path, bytes | None, str, str | None, int, int]] = []
-    seen_targets: set[Path] = set()
 
     if is_codex:
         try:
@@ -1194,207 +1516,22 @@ def act_apply_patch(
             return {"ok": False, "error": f"invalid codex patch: {ve}"}
         if not ops:
             return {"ok": False, "error": "no valid codex patch operations found"}
-
-        for op in ops:
-            act = op["action"]
-            rel = op["path"]
-            src_full, err = _resolve_patch_target(root_path, rel, path_guard)
-            if err or src_full is None:
-                return {"ok": False, "error": err or f"invalid path: {rel}"}
-
-            if act == "add":
-                if src_full.exists():
-                    return {"ok": False, "error": f"add target already exists: {rel}"}
-                add_lines: list[str] = op["lines"]
-                content = "\n".join(add_lines) + ("\n" if add_lines else "")
-                data = content.encode("utf-8")
-                staged.append(("add", src_full, src_full, data, rel, None, len(add_lines), 0))
-                seen_targets.add(src_full)
-            elif act == "delete":
-                if not src_full.is_file():
-                    return {"ok": False, "error": f"delete target not found: {rel}"}
-                with open(src_full, "rb") as f:
-                    raw = f.read()
-                cur_rev = compute_file_revision(str(src_full), raw)
-                exp = expected_revisions.get(rel) or expected_revisions.get(str(src_full))
-                if exp and exp != cur_rev:
-                    return {"ok": False, "error": f"revision mismatch on {rel}", "expected_revision": exp, "current_revision": cur_rev}
-                rm_count = len(raw.decode("utf-8", errors="replace").replace("\r\n", "\n").splitlines())
-                staged.append(("delete", src_full, src_full, None, rel, None, 0, rm_count))
-                seen_targets.add(src_full)
-            else:
-                move_to = op.get("move_to")
-                dst_rel = move_to or rel
-                dst_full, dst_err = _resolve_patch_target(root_path, dst_rel, path_guard)
-                if dst_err or dst_full is None:
-                    return {"ok": False, "error": dst_err or f"invalid move target: {dst_rel}"}
-                if not src_full.is_file():
-                    return {"ok": False, "error": f"patch target not found: {src_full}"}
-                if move_to and dst_full != src_full and dst_full.exists() and dst_full not in seen_targets:
-                    return {"ok": False, "error": f"move destination already exists: {dst_rel}"}
-                with open(src_full, "rb") as f:
-                    raw = f.read()
-                cur_rev = compute_file_revision(str(src_full), raw)
-                exp = expected_revisions.get(rel) or expected_revisions.get(str(src_full))
-                if exp and exp != cur_rev:
-                    return {"ok": False, "error": f"revision mismatch on {rel}", "expected_revision": exp, "current_revision": cur_rev}
-                nl = detect_newline_style(raw)
-                orig_text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
-                ends_nl = orig_text.endswith("\n")
-                orig_lines = orig_text.splitlines()
-                hunks = op["hunks"]
-                try:
-                    new_lines, added, removed = _apply_codex_hunks_to_lines(orig_lines, hunks)
-                except ValueError as ve:
-                    return {"ok": False, "error": f"patch failed on {rel}: {ve}"}
-                joined = "\n".join(new_lines) + ("\n" if (ends_nl and new_lines) else "")
-                data = joined.replace("\n", nl).encode("utf-8")
-                final_action = "move" if (move_to and dst_full != src_full) else "update"
-                staged.append((final_action, src_full, dst_full, data, dst_rel, rel if final_action == "move" else None, added, removed))
-                seen_targets.add(src_full)
-                seen_targets.add(dst_full)
         patch_format = "codex"
     else:
-        file_patches: list[tuple[str, str, list[list[str]]]] = []
-        i = 0
-        while i < len(lines):
-            if lines[i].startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ "):
-                old_rel = _strip_diff_prefix(lines[i][4:])
-                new_rel = _strip_diff_prefix(lines[i + 1][4:])
-                i += 2
-                hunks_u: list[list[str]] = []
-                while i < len(lines) and not (lines[i].startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ ")):
-                    if lines[i].startswith("@@ "):
-                        h = [lines[i]]
-                        i += 1
-                        while i < len(lines) and not lines[i].startswith("@@ ") and not (lines[i].startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ ")):
-                            h.append(lines[i])
-                            i += 1
-                        hunks_u.append(h)
-                    else:
-                        i += 1
-                file_patches.append((old_rel, new_rel, hunks_u))
-            else:
-                i += 1
-        if not file_patches:
+        ops = _parse_unified_patch(lines)
+        if not ops:
             return {"ok": False, "error": "no valid unified diff file patches found"}
-
-        for old_rel, new_rel, hunks_u in file_patches:
-            if old_rel == "/dev/null" and new_rel != "/dev/null":
-                dst_full, err = _resolve_patch_target(root_path, new_rel, path_guard)
-                if err or dst_full is None:
-                    return {"ok": False, "error": err or f"invalid path: {new_rel}"}
-                if dst_full.exists():
-                    return {"ok": False, "error": f"add target already exists: {new_rel}"}
-                add_lines_u: list[str] = []
-                for h in hunks_u:
-                    for raw_line in h[1:]:
-                        if raw_line.startswith("+"):
-                            add_lines_u.append(raw_line[1:])
-                content = "\n".join(add_lines_u) + ("\n" if add_lines_u else "")
-                staged.append(("add", dst_full, dst_full, content.encode("utf-8"), new_rel, None, len(add_lines_u), 0))
-                seen_targets.add(dst_full)
-            elif new_rel == "/dev/null" and old_rel != "/dev/null":
-                src_full, err = _resolve_patch_target(root_path, old_rel, path_guard)
-                if err or src_full is None:
-                    return {"ok": False, "error": err or f"invalid path: {old_rel}"}
-                if not src_full.is_file():
-                    return {"ok": False, "error": f"delete target not found: {old_rel}"}
-                with open(src_full, "rb") as f:
-                    raw = f.read()
-                cur_rev = compute_file_revision(str(src_full), raw)
-                exp = expected_revisions.get(old_rel) or expected_revisions.get(str(src_full))
-                if exp and exp != cur_rev:
-                    return {"ok": False, "error": f"revision mismatch on {old_rel}", "expected_revision": exp, "current_revision": cur_rev}
-                orig_lines = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").splitlines()
-                rm_count = len(orig_lines)
-                if hunks_u:
-                    try:
-                        _new_l, _a, rm_count = _apply_hunks_to_lines(orig_lines, hunks_u)
-                    except ValueError as ve:
-                        return {"ok": False, "error": f"delete patch verification failed on {old_rel}: {ve}"}
-                staged.append(("delete", src_full, src_full, None, old_rel, None, 0, rm_count))
-                seen_targets.add(src_full)
-            else:
-                src_full, s_err = _resolve_patch_target(root_path, old_rel, path_guard)
-                if s_err or src_full is None:
-                    return {"ok": False, "error": s_err or f"invalid path: {old_rel}"}
-                dst_full, d_err = _resolve_patch_target(root_path, new_rel, path_guard)
-                if d_err or dst_full is None:
-                    return {"ok": False, "error": d_err or f"invalid path: {new_rel}"}
-                if not src_full.is_file():
-                    return {"ok": False, "error": f"patch target not found: {src_full}"}
-                is_move = dst_full != src_full
-                if is_move and dst_full.exists() and dst_full not in seen_targets:
-                    return {"ok": False, "error": f"move destination already exists: {new_rel}"}
-                with open(src_full, "rb") as f:
-                    raw = f.read()
-                cur_rev = compute_file_revision(str(src_full), raw)
-                exp = expected_revisions.get(old_rel) or expected_revisions.get(new_rel) or expected_revisions.get(str(src_full))
-                if exp and exp != cur_rev:
-                    return {"ok": False, "error": f"revision mismatch on {old_rel}", "expected_revision": exp, "current_revision": cur_rev}
-                nl = detect_newline_style(raw)
-                orig_text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
-                ends_nl = orig_text.endswith("\n")
-                orig_lines = orig_text.splitlines()
-                try:
-                    new_lines, added, removed = _apply_hunks_to_lines(orig_lines, hunks_u)
-                except ValueError as ve:
-                    return {"ok": False, "error": f"patch failed on {old_rel}: {ve}"}
-                joined = "\n".join(new_lines) + ("\n" if (ends_nl and new_lines) else "")
-                data = joined.replace("\n", nl).encode("utf-8")
-                staged.append(("move" if is_move else "update", src_full, dst_full, data, new_rel, old_rel if is_move else None, added, removed))
-                seen_targets.add(src_full)
-                seen_targets.add(dst_full)
         patch_format = "unified"
 
-    updated: list[dict[str, Any]] = []
-    total_added = 0
-    total_removed = 0
-    for act, src_full, dst_full, data, rel_display, moved_from, added, removed in staged:
-        total_added += added
-        total_removed += removed
-        if act == "delete":
-            src_full.unlink()
-            updated.append({"path": rel_display, "action": "delete", "added_lines": 0, "removed_lines": removed})
-        elif act == "add":
-            dst_full.parent.mkdir(parents=True, exist_ok=True)
-            assert data is not None
-            with open(dst_full, "wb") as f:
-                f.write(data)
-            updated.append({
-                "path": rel_display,
-                "action": "add",
-                "revision": compute_file_revision(str(dst_full), data),
-                "added_lines": added,
-                "removed_lines": 0,
-            })
-        elif act == "move":
-            dst_full.parent.mkdir(parents=True, exist_ok=True)
-            assert data is not None
-            with open(dst_full, "wb") as f:
-                f.write(data)
-            if src_full != dst_full and src_full.exists():
-                src_full.unlink()
-            updated.append({
-                "path": rel_display,
-                "action": "move",
-                "moved_from": moved_from,
-                "revision": compute_file_revision(str(dst_full), data),
-                "added_lines": added,
-                "removed_lines": removed,
-            })
-        else:
-            assert data is not None
-            with open(dst_full, "wb") as f:
-                f.write(data)
-            updated.append({
-                "path": rel_display,
-                "action": "update",
-                "revision": compute_file_revision(str(dst_full), data),
-                "added_lines": added,
-                "removed_lines": removed,
-            })
+    staged_res = _stage_patch_ops(ops, patch_format, root_path, expected_revisions, path_guard)
+    if isinstance(staged_res, dict):
+        return staged_res
+    staged, backups = staged_res
+
+    commit_res = _commit_staged_patch(staged, backups)
+    if isinstance(commit_res, dict):
+        return commit_res
+    updated, total_added, total_removed = commit_res
     return {
         "ok": True,
         "format": patch_format,

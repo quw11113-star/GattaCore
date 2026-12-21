@@ -165,11 +165,13 @@ internal class SubagentTaskScheduler(
                         if (!repository.claim(row.id)) return@launch
                         val remaining = row.deadlineAt?.minus(now())
                         if (remaining != null && remaining <= 0L) {
-                            repository.timeOut(row.id, "任务在排队阶段就已超过截止时间，尚未开始执行")
+                            val queueTimeoutMsg = "任务在排队阶段就已超过截止时间，尚未开始执行"
+                            repository.timeOut(row.id, queueTimeoutMsg)
                             io.gatta.core.agent.runtime.BackgroundLiveMonitorHub.markSubagentTerminal(
                                 row.id, SubagentActivitySnapshot.STATUS_FAILED, "排队超时",
                             )
                             terminalMarked = true
+                            publishCompletion(row, status = "timed_out", output = "", error = queueTimeoutMsg)
                             return@launch
                         }
                         val outcome = worker.execute(row) { action ->

@@ -1,8 +1,10 @@
 package io.gatta.core.agent.terminal
 
 import java.io.IOException
+import java.io.File
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -17,6 +19,158 @@ internal class FileToolSearch(
 
     fun grep(path: String, query: String, glob: String, limit: Int, cursor: String?, includeHidden: Boolean, caseSensitive: Boolean): String =
         search(path, glob, query, limit, cursor, includeHidden, caseSensitive)
+
+    /**
+     * 大型代码库快速检索通道：本地文件系统且无续查游标时优先尝试原生 `rg` / `git grep`，
+     * 突破纯 Kotlin 遍历的 256 KiB 扫描预算；若环境无对应二进制或执行失败，自动无缝降级到 [grep]。
+     */
+    fun fastGrep(
+        path: String,
+        query: String,
+        glob: String = "**/*",
+        limit: Int = 50,
+        cursor: String? = null,
+        includeHidden: Boolean = false,
+        caseSensitive: Boolean = true,
+    ): String {
+        if (cursor.isNullOrBlank() && backend is LocalFileToolBackend) {
+            tryNativeGrep(path, query, glob, limit, includeHidden, caseSensitive)?.let { return it }
+        }
+        return grep(path, query, glob, limit, cursor, includeHidden, caseSensitive)
+    }
+
+    private fun tryNativeGrep(
+        path: String,
+        query: String,
+        glob: String,
+        limit: Int,
+        includeHidden: Boolean,
+        caseSensitive: Boolean,
+    ): String? {
+        if (limit <= 0 || query.isEmpty() || query.length > 512 || query.contains('\n') || query.contains('\r')) {
+            return null
+        }
+        val root = runCatching { backend.resolve(path) }.getOrNull() ?: return null
+        val rootDir = File(root)
+        if (!rootDir.isDirectory) return null
+        val maxResults = limit.coerceAtMost(200)
+        val rgCommand = buildList {
+            add("rg")
+            add("--no-heading")
+            add("--line-number")
+            add("--color=never")
+            add("--fixed-strings")
+            if (!caseSensitive) add("--ignore-case")
+            if (includeHidden) add("--hidden")
+            if (glob.isNotBlank() && glob != "**/*") {
+                add("--glob")
+                add(glob)
+            }
+            add("--")
+            add(query)
+            add(".")
+        }
+        val gitGrepCommand = buildList {
+            add("git")
+            add("grep")
+            add("-n")
+            add("-I")
+            add("-F")
+            if (!caseSensitive) add("-i")
+            add("--")
+            add(query)
+        }
+        val candidates = if (File(rootDir, ".git").exists()) {
+            listOf("rg" to rgCommand, "git_grep" to gitGrepCommand)
+        } else {
+            listOf("rg" to rgCommand)
+        }
+        for ((engine, argv) in candidates) {
+            val output = runNativeCommand(rootDir, argv) ?: continue
+            val matches = JSONArray()
+            var outputChars = 0
+            var truncated = false
+            val matcher = if (engine == "git_grep" && glob.isNotBlank() && glob != "**/*") {
+                runCatching { FileToolGlob(glob) }.getOrNull()
+            } else null
+            for (rawLine in output.lineSequence()) {
+                backend.checkActive()
+                if (rawLine.isEmpty()) continue
+                val firstColon = rawLine.indexOf(':')
+                if (firstColon <= 0) continue
+                val secondColon = rawLine.indexOf(':', firstColon + 1)
+                if (secondColon <= firstColon + 1) continue
+                val rel = rawLine.substring(0, firstColon).removePrefix("./")
+                if (!includeHidden && rel.split('/').any { it.startsWith('.') }) continue
+                if (matcher != null && !matcher.matches(rel)) continue
+                val lineNumber = rawLine.substring(firstColon + 1, secondColon).toLongOrNull() ?: continue
+                val text = rawLine.substring(secondColon + 1)
+                val trimmedText = if (text.length > 240) text.take(240) else text
+                val item = JSONObject()
+                    .put("path", join(root, rel))
+                    .put("relative_path", rel)
+                    .put("line", lineNumber)
+                    .put("text", trimmedText)
+                    .put("line_truncated", text.length > 240)
+                val cost = item.toString().length
+                if (matches.length() >= maxResults || (matches.length() > 0 && outputChars + cost > MAX_MATCH_CHARS)) {
+                    truncated = true
+                    break
+                }
+                matches.put(item)
+                outputChars += cost
+            }
+            return JSONObject()
+                .put("ok", true)
+                .put("tool", "grep_files")
+                .put("engine", engine)
+                .put("environment", backend.environment)
+                .put("identity", backend.identity)
+                .put("path", root)
+                .put("matches", matches)
+                .put("count", matches.length())
+                .put("truncated", truncated)
+                .put("partial", truncated)
+                .put("complete", !truncated)
+                .put("stop_reason", if (truncated) "result_limit" else "complete")
+                .put("next_cursor", JSONObject.NULL)
+                .toString()
+        }
+        return null
+    }
+
+    private fun runNativeCommand(workingDir: File, argv: List<String>): String? = try {
+        val process = ProcessBuilder(argv)
+            .directory(workingDir)
+            .redirectErrorStream(false)
+            .start()
+        val out = StringBuilder()
+        val reader = Thread {
+            runCatching {
+                process.inputStream.bufferedReader(Charsets.UTF_8).use { br ->
+                    val buf = CharArray(4096)
+                    var total = 0
+                    while (total < MAX_NATIVE_STDOUT_CHARS) {
+                        val read = br.read(buf)
+                        if (read <= 0) break
+                        val take = minOf(read, MAX_NATIVE_STDOUT_CHARS - total)
+                        out.append(buf, 0, take)
+                        total += take
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        val finished = process.waitFor(NATIVE_SEARCH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        if (!finished) {
+            process.destroyForcibly()
+            return null
+        }
+        reader.join(500)
+        // rg 和 git grep 找到结果返回 0，无匹配返回 1，其余退出码表示环境异常并回退。
+        if (process.exitValue() == 0 || process.exitValue() == 1) out.toString() else null
+    } catch (_: Exception) {
+        null
+    }
 
     private fun search(
         path: String,
@@ -103,7 +257,7 @@ internal class FileToolSearch(
                         val snippetEnd = (found + query.length + 100).coerceAtMost(combined.length)
                         val item = JSONObject().put("path", filePath).put("relative_path", pending.relative)
                             .put("line", pending.line).put("text", safeSubstring(combined, snippetStart, snippetEnd))
-                            .put("match_offset_bytes", pending.offset - pending.tail.toByteArray(Charsets.UTF_8).size + combined.substring(0, found).toByteArray(Charsets.UTF_8).size)
+                            .put("match_offset_bytes", pending.offset - utf8ByteLength(pending.tail) + utf8ByteLength(combined, 0, found))
                             .put("line_truncated", pending.tail.isNotEmpty() || snippetStart > 0 || snippetEnd < combined.length || (newline < 0 && !chunk.eof))
                         val cost = item.toString().length
                         if (matches.length() > 0 && outputChars + cost > MAX_MATCH_CHARS) {
@@ -116,7 +270,7 @@ internal class FileToolSearch(
                         pending.lineMatched = true
                     }
                     val consumedEnd = if (newline >= 0) newline + 1 else end
-                    val consumedBytes = chunk.text.substring(position, consumedEnd).toByteArray(Charsets.UTF_8).size
+                    val consumedBytes = utf8ByteLength(chunk.text, position, consumedEnd)
                     pending.offset += consumedBytes
                     byteBudget -= consumedBytes
                     position = consumedEnd
@@ -261,11 +415,25 @@ internal class FileToolSearch(
         return text.substring(safeStart, safeEnd)
     }
     private fun safeSuffix(text: String, count: Int): String = if (count == 0) "" else safeSubstring(text, (text.length - count).coerceAtLeast(0), text.length)
-    private fun FileToolException.isGlobalFailure(): Boolean = code in setOf(
-        "STALE_CURSOR", "FILE_CHANGED", "ROOT_REQUIRED", "CANCELLED", "TERMINAL_CLOSED",
-        "LINUX_ENVIRONMENT_NOT_READY", "LINUX_ENVIRONMENT_REQUIRES_ROOT", "INVALID_IDENTITY",
-        "FILE_TIMEOUT", "FILE_PROCESS_FAILED",
-    )
+    private fun utf8ByteLength(text: CharSequence, start: Int = 0, end: Int = text.length): Int {
+        var bytes = 0
+        var index = start
+        while (index < end) {
+            val c = text[index]
+            when {
+                c.code <= 0x7F -> bytes += 1
+                c.code <= 0x7FF -> bytes += 2
+                c.isHighSurrogate() && index + 1 < end && text[index + 1].isLowSurrogate() -> {
+                    bytes += 4
+                    index++
+                }
+                else -> bytes += 3
+            }
+            index++
+        }
+        return bytes
+    }
+    private fun FileToolException.isGlobalFailure(): Boolean = code in GLOBAL_FAILURE_CODES
 
     private data class Frame(val relative: String, var offset: Int, val revision: String)
     private data class Pending(val relative: String, var offset: Long, var line: Long, val revision: String, var tail: String = "", var lineMatched: Boolean = false)
@@ -279,5 +447,12 @@ internal class FileToolSearch(
         const val MAX_MATCH_CHARS = 12_000
         const val MAX_CURSOR_CHARS = 16_384
         const val MAX_DEPTH = 24
+        private const val NATIVE_SEARCH_TIMEOUT_MS = 4_000L
+        private const val MAX_NATIVE_STDOUT_CHARS = 256_000
+        private val GLOBAL_FAILURE_CODES = setOf(
+            "STALE_CURSOR", "FILE_CHANGED", "ROOT_REQUIRED", "CANCELLED", "TERMINAL_CLOSED",
+            "LINUX_ENVIRONMENT_NOT_READY", "LINUX_ENVIRONMENT_REQUIRES_ROOT", "INVALID_IDENTITY",
+            "FILE_TIMEOUT", "FILE_PROCESS_FAILED",
+        )
     }
 }

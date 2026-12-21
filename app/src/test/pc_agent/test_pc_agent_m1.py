@@ -482,6 +482,103 @@ class TestApplyPatch(unittest.TestCase):
         self.assertIn("revision mismatch", res["error"])
         self.assertEqual(f1.read_text(encoding="utf-8"), "v1\n")
 
+    def test_sequential_updates_same_file_and_disk_write_rollback(self) -> None:
+        f1 = self.root / "seq.txt"
+        f2 = self.root / "locked.txt"
+        f1.write_text("line1\nline2\n", encoding="utf-8")
+        f2.write_text("orig_locked\n", encoding="utf-8")
+
+        seq_patch = "\n".join([
+            "*** Begin Patch",
+            "*** Update File: seq.txt",
+            "@@",
+            "-line1",
+            "+LINE1",
+            "*** Update File: seq.txt",
+            "@@",
+            "-line2",
+            "+LINE2",
+            "*** End Patch",
+        ])
+        r_seq = act_layer.act_apply_patch(seq_patch, root=str(self.root))
+        self.assertTrue(r_seq["ok"], r_seq)
+        self.assertEqual(f1.read_text(encoding="utf-8"), "LINE1\nLINE2\n")
+
+        rb_patch = "\n".join([
+            "*** Begin Patch",
+            "*** Update File: seq.txt",
+            "@@",
+            "-LINE1",
+            "+MODIFIED",
+            "*** Add File: sub_new/created.txt",
+            "+temp",
+            "*** Update File: locked.txt",
+            "@@",
+            "-orig_locked",
+            "+NEW_LOCKED",
+            "*** End Patch",
+        ])
+        real_open = open
+
+        def fail_on_locked(file, mode="r", *args, **kwargs):
+            if "w" in mode and Path(file) == f2.resolve():
+                raise PermissionError("file in use")
+            return real_open(file, mode, *args, **kwargs)
+
+        with mock.patch("builtins.open", side_effect=fail_on_locked):
+            r_rb = act_layer.act_apply_patch(rb_patch, root=str(self.root))
+
+        self.assertFalse(r_rb["ok"])
+        self.assertTrue(r_rb.get("rolled_back"))
+        self.assertEqual(f1.read_text(encoding="utf-8"), "LINE1\nLINE2\n")
+        self.assertEqual(f2.read_text(encoding="utf-8"), "orig_locked\n")
+        self.assertFalse((self.root / "sub_new").exists())
+
+
+class TestWarmPowerShellPoolContract(unittest.TestCase):
+    def test_no_double_exec_after_dispatch_and_true_lru_eviction(self) -> None:
+        fake_sess = mock.MagicMock()
+        fake_sess.run.side_effect = RuntimeError("stream broken after dispatch")
+        fake_pool = mock.MagicMock()
+        fake_pool.acquire.return_value = fake_sess
+
+        with (
+            mock.patch.object(act_layer.os, "name", "nt"),
+            mock.patch.object(act_layer, "get_warm_ps_pool", return_value=fake_pool),
+            mock.patch.object(act_layer, "_run_powershell") as mock_fallback,
+        ):
+            res = act_layer.act_exec("Remove-Item demo.txt")
+
+        self.assertFalse(res["ok"])
+        self.assertIn("stream broken after dispatch", res["error"])
+        mock_fallback.assert_not_called()
+        fake_pool.release.assert_called_once_with(fake_sess, None)
+
+        created: list[mock.MagicMock] = []
+
+        def make_sess(_exe: str):
+            s = mock.MagicMock()
+            s.in_use = 0
+            s.last_used = time.time()
+            created.append(s)
+            return s
+
+        with mock.patch.object(act_layer, "_WarmPsSession", side_effect=make_sess):
+            pool = act_layer.WarmPowerShellPool(pool_size=2)
+            pool.MAX_STICKY_SESSIONS = 2
+            s1 = pool.acquire("s1")
+            pool.release(s1, "s1")
+            s2 = pool.acquire("s2")
+            # Touch s1 while s2 is still in_use, then acquire s3 -> only idle LRU (s1) is evicted, s2 is untouched
+            s1_again = pool.acquire("s1")
+            pool.release(s1_again, "s1")
+            s3 = pool.acquire("s3")
+            pool.release(s3, "s3")
+            pool.release(s2, "s2")
+
+        s1.close.assert_called_once()
+        s2.close.assert_not_called()
+
 
 class TestDispatchAndVolume(unittest.TestCase):
     def test_dispatch_action_m1_integration(self) -> None:
